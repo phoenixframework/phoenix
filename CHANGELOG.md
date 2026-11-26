@@ -27,7 +27,9 @@
     requires the new `:resumable` WebSocket option of `Phoenix.Endpoint.socket/3`.
     When the WebSocket fails or the heartbeat times out, the socket resumes its
     session over a new WebSocket, and both sides send the messages the other side
-    missed. `:resumable` can also be an MFA that decides for each connection.
+    missed. With the `longPollFallbackMs` option, the socket continues the session
+    with long polling when it cannot resume it over a WebSocket in time.
+    `:resumable` can also be an MFA that decides for each connection.
   * The longpoll session token is now sent in a `x-phoenix-longpoll-token`
     header instead of the query string. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy
