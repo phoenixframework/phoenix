@@ -17,7 +17,11 @@
   * [phoenix.js] Long polling retries interrupted requests without rejoining
     channels while the server keeps the session. New `socket.onSuspend` and
     `socket.onResume` callbacks report interruptions and recovery without a
-    channel error.
+    channel error. Long polling requires clients and nodes of Phoenix v1.8.18
+    or later, which number their messages. If you do rolling deploys where both
+    old and new nodes are active at the same time, ensure that you deploy
+    Phoenix v1.8.18 or a later v1.8 release first. Browsers that still run
+    phoenix.js of an older release cannot long poll until they reload the page.
   * The longpoll session token is now sent in a `x-phoenix-longpoll-token`
     header instead of the query string. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy
