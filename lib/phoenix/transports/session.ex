@@ -150,6 +150,7 @@ defmodule Phoenix.Transports.Session do
       in_seq: 0,
       # how long we wait for the client, which depends on its transport
       window_ms: window_ms(options),
+      shutdown_timer: nil,
       pubsub_server: endpoint.config(:pubsub_server),
       priv_topic: priv_topic,
       # how we reach the client: nil, a connection that receives our messages as we send
@@ -161,8 +162,7 @@ defmodule Phoenix.Transports.Session do
     }
 
     :ok = PubSub.subscribe(state.pubsub_server, priv_topic)
-    schedule_inactive_shutdown(state.window_ms)
-    state
+    schedule_inactive_shutdown(state)
   end
 
   ## Long polling without resuming
@@ -244,7 +244,16 @@ defmodule Phoenix.Transports.Session do
         state = %{detach(state) | handler: {handler, handler_state}, transport: info.transport}
         # The client continues with the window of its transport. Long polling holds
         # a poll for the window of its options, which must not look like inactivity.
-        {:noreply, %{state | window_ms: window_ms(info.options)}}
+        window_ms = window_ms(info.options)
+
+        state =
+          if window_ms == state.window_ms do
+            state
+          else
+            schedule_inactive_shutdown(%{state | window_ms: window_ms})
+          end
+
+        {:noreply, state}
 
       {:error, _reason} ->
         send_client(state, client_ref, {:rejected, ref})
@@ -348,14 +357,16 @@ defmodule Phoenix.Transports.Session do
     {:noreply, state}
   end
 
-  def handle_info(:shutdown_if_inactive, state) do
+  def handle_info({:timeout, ref, :shutdown_if_inactive}, %{shutdown_timer: ref} = state) do
     if expired?(state) do
       stop_expired(state)
     else
-      schedule_inactive_shutdown(state.window_ms)
-      {:noreply, state}
+      {:noreply, schedule_inactive_shutdown(state)}
     end
   end
+
+  # A canceled timer may already have delivered its message.
+  def handle_info({:timeout, _ref, :shutdown_if_inactive}, state), do: {:noreply, state}
 
   def handle_info(message, state) do
     %{handler: {handler, handler_state}} = state
@@ -585,7 +596,9 @@ defmodule Phoenix.Transports.Session do
 
   defp window_ms(options), do: trunc(Keyword.fetch!(options, :window_ms) * 1.5)
 
-  defp schedule_inactive_shutdown(window_ms) do
-    Process.send_after(self(), :shutdown_if_inactive, window_ms)
+  defp schedule_inactive_shutdown(state) do
+    if state.shutdown_timer, do: Process.cancel_timer(state.shutdown_timer)
+    ref = :erlang.start_timer(state.window_ms, self(), :shutdown_if_inactive)
+    %{state | shutdown_timer: ref}
   end
 end

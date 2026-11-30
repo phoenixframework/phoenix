@@ -573,6 +573,18 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         assert String.ends_with?(rest, <<1, 2, 3>>)
       end
 
+      test "switching to a shorter window expires on the new window" do
+        token = poll(:get, nil, %{}, nil, "/ws/windows")["token"]
+        server = session(token)
+        ref = Process.monitor(server)
+        client = resume(token, 0, %{}, "/ws/windows")
+        assert_receive %Message{event: "phx_resumed"}
+        assert :sys.get_state(server).window_ms == 300
+        drop(client)
+        # Allow two checks of the 300ms window, but less than the original 1500ms timer.
+        assert_receive {:DOWN, ^ref, _, ^server, {:shutdown, :inactive}}, 900
+      end
+
       test "a WebSocket resumes a long polling session" do
         body = poll(:get, nil, %{})
         assert body["status"] == 410
