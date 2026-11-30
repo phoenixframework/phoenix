@@ -73,17 +73,19 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
   end
 
   @impl true
-  def mount(%{"token" => token}, _session, socket) do
-    if <%= schema.singular %> = <%= inspect context.alias %>.get_<%= schema.singular %>_by_magic_link_token(token) do
+  def mount(params, _session, socket) do
+    with %{"token" => token} when is_binary(token) <- params,
+         %<%= inspect context.alias %>.<%= inspect schema.alias %>{} = <%= schema.singular %> <- <%= inspect context.alias %>.get_<%= schema.singular %>_by_magic_link_token(token) do
       form = to_form(%{"token" => token}, as: "<%= schema.singular %>")
 
       {:ok, assign(socket, <%= schema.singular %>: <%= schema.singular %>, form: form, trigger_submit: false),
        temporary_assigns: [form: nil]}
     else
-      {:ok,
-       socket
-       |> put_flash(:error, "Magic link is invalid or it has expired.")
-       |> push_navigate(to: ~p"<%= schema.route_prefix %>/log-in")}
+      _ ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Magic link is invalid or it has expired.")
+         |> push_navigate(to: ~p"<%= schema.route_prefix %>/log-in")}
     end
   end
 

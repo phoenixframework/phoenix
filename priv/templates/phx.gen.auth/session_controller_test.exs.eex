@@ -41,14 +41,14 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
     end
   end
 
-  describe "GET <%= schema.route_prefix %>/log-in/:token" do
+  describe "GET <%= schema.route_prefix %>/log-in/confirm" do
     test "renders confirmation page for unconfirmed <%= schema.singular %>", %{conn: conn, unconfirmed_<%= schema.singular %>: <%= schema.singular %>} do
       token =
         extract_<%= schema.singular %>_token(fn url ->
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
       assert html_response(conn, 200) =~ "Confirm and stay logged in"
     end
 
@@ -58,14 +58,14 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
       html = html_response(conn, 200)
       refute html =~ "Confirm my account"
       assert html =~ "Log in"
     end
 
     test "raises error for invalid token", %{conn: conn} do
-      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/invalid-token")
+      conn = get(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=invalid-token")
       assert redirected_to(conn) == ~p"<%= schema.route_prefix %>/log-in"
 
       assert Phoenix.Flash.get(conn.assigns.flash, :error) ==
