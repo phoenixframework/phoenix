@@ -36,6 +36,7 @@ The general format for messages a client sends to a Phoenix Channel is as follow
 
 - The `join_reference` is also chosen by the client and should be a unique value. It must be sent for a `"phx_join"` event. Clients should also send the current `join_reference` with subsequent messages to the channel so the server can discard stale messages from a previous join. The server accepts `null` for backwards compatibility. The `join_reference` is also used as a message reference for `push` messages from the server, meaning those that are not replies to a specific client message. For example, imagine something like "a new user just joined the chat room".
 - The `message_reference` is chosen by the client and should be a unique value. The server includes it in its reply so that the client knows which message the reply is for.
+- Both references must be `null`, a string of at most 255 bytes, or an integer between 0 and 9007199254740991 (`Number.MAX_SAFE_INTEGER`). The server closes the connection when it receives any other value.
 - The `topic_name` must be a known topic for the socket endpoint, and a client must join that topic before sending any messages on it.
 - The `event_name` must match the first argument of a `handle_in` function on the server channel module.
 - The `payload` should be a serializable value (typically JSON-serializable, depends on the Socket configuration) and is passed as the second argument to that `handle_in` function.
