@@ -1067,6 +1067,38 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           assert resp.body["status"] == 200
           assert resp.status == 200
         end
+
+        test "stops the server without a crash report on an undecodable message" do
+          # The user id ends up in the socket assigns and process label,
+          # which a crash report of the server process would log.
+          user_id = "undecodable-#{System.unique_integer([:positive])}"
+
+          session =
+            join("/ws", "room:lobby", @vsn, @join_ref, :local, %{}, %{
+              "logging" => "enabled",
+              "user_id" => user_id
+            })
+
+          {:ok, {:v1, _id, pid, _topic}} =
+            Phoenix.Token.verify(Endpoint, Atom.to_string(__MODULE__), session["token"])
+
+          ref = Process.monitor(pid)
+
+          log =
+            capture_log(fn ->
+              query_string = session |> Map.put("vsn", @vsn) |> URI.encode_query()
+              url = "http://127.0.0.1:#{@port}/ws/longpoll?" <> query_string
+              headers = %{"content-type" => "application/json"}
+              {:ok, resp} = HTTPClient.request(:post, url, headers, "not json")
+
+              assert resp.status == 200
+              assert_receive {:DOWN, ^ref, :process, ^pid, {:shutdown, :invalid_message}}
+            end)
+
+          assert log =~ "could not decode an incoming message"
+          refute log =~ user_id
+          refute log =~ "%Phoenix.Socket{"
+        end
       end
     end
   end

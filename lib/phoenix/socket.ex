@@ -553,9 +553,41 @@ defmodule Phoenix.Socket do
   end
 
   def __in__({payload, opts}, {state, socket}) do
-    %{topic: topic} = message = socket.serializer.decode!(payload, opts)
-    handle_in(Map.get(state.channels, topic), message, state, socket)
+    case decode_message(socket.serializer, payload, opts) do
+      {:ok, %{topic: topic} = message} ->
+        handle_in(Map.get(state.channels, topic), message, state, socket)
+
+      {:error, exception} ->
+        # Do not log the exception message or the payload: both can contain
+        # client data, such as session or CSRF tokens in a join message.
+        Logger.warning(
+          "Closing #{inspect(socket.handler)} connection because " <>
+            "#{inspect(socket.serializer)} could not decode an incoming message " <>
+            "(#{inspect(exception.__struct__)})"
+        )
+
+        stop_invalid_message({state, socket})
+    end
   end
+
+  defp decode_message(serializer, payload, opts) do
+    {:ok, serializer.decode!(payload, opts)}
+  rescue
+    exception -> {:error, exception}
+  end
+
+  # Malformed client input must not crash the transport process. The crash
+  # report would log the client message (e.g. the decoded term in a MatchError,
+  # arguments of a FunctionClauseError, and on Bandit the raw frame as the last
+  # message received.
+  #
+  # A {:shutdown, _} reason stops the process without a crash report.
+  # WebSocket clients receive close code 1002 (protocol error).
+  defp stop_invalid_message({_state, %{transport: :websocket}} = state_socket),
+    do: {:stop, {:shutdown, :invalid_message}, 1002, state_socket}
+
+  defp stop_invalid_message(state_socket),
+    do: {:stop, {:shutdown, :invalid_message}, state_socket}
 
   def __info__({:DOWN, ref, _, pid, reason}, {state, socket}) do
     case state.channels_inverse do
@@ -761,7 +793,8 @@ defmodule Phoenix.Socket do
         end
 
       _ ->
-        Logger.warning("Ignoring unmatched topic \"#{topic}\" in #{inspect(socket.handler)}")
+        # The topic comes from the client and may not be a string.
+        Logger.warning("Ignoring unmatched topic #{inspect(topic)} in #{inspect(socket.handler)}")
         {:reply, :error, encode_ignore(socket, message), {state, socket}}
     end
   end
