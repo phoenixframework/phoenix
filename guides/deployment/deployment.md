@@ -4,7 +4,7 @@ Once we have a working application, we're ready to deploy it. If you're not quit
 
 Our documentation covers three scenarios:
 
-  * Running in production locally - this helps you get your application running in the production environemnt in on your local machine for testing
+  * Running in production locally - this helps you get your application running in the production environment on your local machine for testing
 
   * Deploying with releases - package your application into a single directory that you can drop into production using Mix releases
 
