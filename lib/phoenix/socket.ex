@@ -291,6 +291,25 @@ defmodule Phoenix.Socket do
           transport_pid: pid
         }
 
+  defimpl Inspect do
+    # Crash reports and other logs inspect the socket, so filter fields that
+    # can hold credentials. Libraries store data such as the connect_info
+    # session in private, and phx.gen.auth derives the socket id from the
+    # session token.
+    def inspect(%Phoenix.Socket{} = socket, opts) do
+      socket
+      |> filter_id()
+      |> filter_private()
+      |> Inspect.Any.inspect(opts)
+    end
+
+    defp filter_id(%{id: nil} = socket), do: socket
+    defp filter_id(socket), do: %{socket | id: "[FILTERED]"}
+
+    defp filter_private(%{private: private} = socket) when private == %{}, do: socket
+    defp filter_private(socket), do: %{socket | private: "[FILTERED]"}
+  end
+
   defmacro __using__(opts) do
     quote do
       ## User API

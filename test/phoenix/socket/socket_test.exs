@@ -47,6 +47,49 @@ defmodule Phoenix.SocketTest do
     end
   end
 
+  describe "inspect" do
+    @secret_socket %Phoenix.Socket{
+      id: "users_sessions:SECRET-ID",
+      assigns: %{user_id: 1},
+      private: %{connect_info: %{session: %{"user_token" => "SECRET-TOKEN"}}, other: :kept}
+    }
+
+    test "filters the id and private" do
+      for opts <- [[], [limit: :infinity, printable_limit: :infinity]] do
+        output = inspect(@secret_socket, opts)
+
+        refute output =~ "SECRET"
+        refute output =~ "kept"
+        assert output =~ ~s(id: "[FILTERED]")
+        assert output =~ ~s(private: "[FILTERED]")
+        assert output =~ "assigns: %{user_id: 1}"
+      end
+    end
+
+    test "keeps a nil id and an empty private" do
+      output = inspect(%Phoenix.Socket{})
+
+      assert output =~ "id: nil"
+      assert output =~ "private: %{}"
+    end
+
+    test "filters the socket in crash reports" do
+      socket = @secret_socket
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          {:ok, pid} = Agent.start(fn -> socket end)
+          ref = Process.monitor(pid)
+          Agent.cast(pid, fn _ -> raise "crash with socket in state" end)
+          assert_receive {:DOWN, ^ref, :process, ^pid, _}
+        end)
+
+      assert log =~ "crash with socket in state"
+      assert log =~ "%Phoenix.Socket{"
+      refute log =~ "SECRET"
+    end
+  end
+
   describe "assign/3" do
     test "assigns to socket" do
       socket = %Phoenix.Socket{}
