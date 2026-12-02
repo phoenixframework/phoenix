@@ -241,6 +241,20 @@ If you are writing an API or you want to use another asset build tool, you may w
 $ mix deps.unlock esbuild
 ```
 
+## Use a system-installed Tailwind executable
+
+The standalone Tailwind binary downloaded by the `tailwind` Hex package can fail to start on NixOS. Install the Tailwind CSS CLI with your system package manager.
+
+For a new app, run `mix phx.new my_app --no-install` so you can configure Tailwind before installing assets. Point the [Tailwind wrapper](https://hexdocs.pm/tailwind/Tailwind.html#module-tailwind-configuration) at the installed executable in `config/config.exs`.
+
+```elixir
+config :tailwind, :path, "/path/to/tailwindcss"
+```
+
+Set the existing Tailwind `:version` to match the installed CLI. The configured executable must be available in each environment where you build assets.
+
+In `mix.exs`, remove `"tailwind.install --if-missing"` from the `assets.setup` alias so your package manager handles installation. Keep the `tailwind` commands in `assets.build`, `assets.deploy`, and your development watchers. They use the executable configured above.
+
 ## Alternative CSS frameworks
 
 By default, Phoenix generates CSS with the `tailwind` library and its default plugins.
