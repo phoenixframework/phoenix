@@ -15,7 +15,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
         {:ok, _} =
           <%= inspect context.alias %>.deliver_login_instructions(
             <%= schema.singular %>,
-            &url(~p"<%= schema.route_prefix %>/log-in/#{&1}")
+            &url(~p"<%= schema.route_prefix %>/log-in/confirm?token=#{&1}")
           )
 
         conn
