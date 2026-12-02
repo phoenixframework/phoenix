@@ -229,9 +229,9 @@ defmodule Phoenix.Integration.WebsocketClient do
         {:binary, data}, state ->
           {[binary_decode(data)], state}
 
-        # prepare to close the connection when a close frame is received
-        {:close, _code, _data}, state ->
-          {[], put_in(state.closing?, true)}
+        # forward the close frame and prepare to close the connection
+        {:close, _code, _data} = frame, state ->
+          {[frame], put_in(state.closing?, true)}
 
         frame, state ->
           {[frame], state}
