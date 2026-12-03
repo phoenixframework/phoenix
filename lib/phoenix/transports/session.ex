@@ -381,8 +381,9 @@ defmodule Phoenix.Transports.Session do
 
   defp detach(state), do: state
 
-  # The client has a window to resume the session. When it has messages left to
-  # acknowledge, it must do so within the window that started with them.
+  # A pipe can be idle for longer than the window, so when it goes away, the client
+  # gets a new window to resume the session. It must still acknowledge the messages
+  # in the queue within the window that started with them, see unacknowledged?/1.
   defp lost_client(state), do: %{state | last_client_poll: now_ms()}
 
   defp reject(state, client_ref, ref) do
