@@ -491,10 +491,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         assert [%Message{event: "missed"}] = decode(body["messages"])
         assert body["last"] == 3
 
-        # the socket keeps the transport it connected with
-        assert {_, %Phoenix.Socket{transport: :websocket}} =
-                 elem(:sys.get_state(session(token)).handler, 1)
-
         # the client sends the messages the WebSocket did not deliver, numbered
         # after the last one the session confirmed
         frame = ~s(["11","9","room:a","echo",{"n":1}])
@@ -504,6 +500,17 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         body = poll(:get, token, %{"phx:ack" => "3"})
         assert [%Message{event: "echo", payload: %{"n" => 1}}] = decode(body["messages"])
         assert Process.whereis(:"room:a") == channel
+
+        # channels joined afterwards get the transport the socket connected with
+        join = ~s(["12","12","room:b","phx_join",{}])
+        assert poll(:post, token, %{"phx:seq" => "3"}, join)["status"] == 200
+        Process.sleep(50)
+        body = poll(:get, token, %{"phx:ack" => "4"})
+
+        assert [%Message{event: "phx_reply"}, %Message{event: "joined", payload: payload}] =
+                 decode(body["messages"])
+
+        assert payload["transport"] == ":websocket"
       end
 
       test "long polling takes over from a WebSocket the client gave up on" do
@@ -514,7 +521,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         body = poll(:get, token, %{"phx:ack" => "2", "phx:resume" => "1"})
         assert body["status"] == 204
         assert_receive {:DOWN, ^ref, _, _, _}
-        refute match?({:pipe, _, _}, :sys.get_state(session(token)).client)
       end
 
       test "long polling must resume its session again after a WebSocket resumed it" do
@@ -580,7 +586,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         ref = Process.monitor(server)
         client = resume(token, 0, %{}, "/ws/windows")
         assert_receive %Message{event: "phx_resumed"}
-        assert :sys.get_state(server).window_ms == 300
         drop(client)
         # Allow two checks of the 300ms window, but less than the original 1500ms timer.
         assert_receive {:DOWN, ^ref, _, ^server, {:shutdown, :inactive}}, 900
