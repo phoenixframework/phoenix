@@ -229,7 +229,8 @@ defmodule Mix.Tasks.Phx.Gen.Auth do
       datetime_now: datetime_now(schema),
       scope_config:
         scope_config(context, opts[:scope], Keyword.get(opts, :assign_key, "current_scope")),
-      agents_md: Keyword.get(opts, :agents_md, true)
+      agents_md: Keyword.get(opts, :agents_md, true),
+      change_password_route?: not change_password_route_exists?(context)
     ]
 
     paths = Mix.Phoenix.generator_paths()
@@ -665,7 +666,24 @@ defmodule Mix.Tasks.Phx.Gen.Auth do
     |> Mix.Phoenix.eval_from("priv/templates/phx.gen.auth/routes.ex.eex", binding)
     |> inject_before_final_end(file_path)
 
+    unless binding[:change_password_route?] do
+      Mix.shell().info("""
+
+      A "/.well-known/change-password" route already exists in #{Path.relative_to_cwd(file_path)},
+      so it was not generated for #{inspect(context.schema.alias)}.
+      """)
+    end
+
     context
+  end
+
+  defp change_password_route_exists?(%Context{context_app: ctx_app}) do
+    file_path = Path.join(Mix.Phoenix.web_path(ctx_app), "router.ex")
+
+    case File.read(file_path) do
+      {:ok, file} -> String.contains?(file, ~s|"/.well-known/change-password"|)
+      {:error, _} -> false
+    end
   end
 
   defp maybe_inject_mix_dependency(%Context{context_app: ctx_app} = context, %HashingLibrary{
