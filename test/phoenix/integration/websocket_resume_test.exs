@@ -148,15 +148,31 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
 
   # connects to a socket that uses control frames and plain text messages
   defp new_ping_session do
-    query = URI.encode_query(%{"vsn" => "2.0.0", "phx:resumable" => "1"})
+    client = connect_ping(%{})
+    %{"token" => token} = assert_ping_control("phx_session")
+    {client, token}
+  end
+
+  defp resume_ping(token, ack) do
+    client = connect_ping(%{"phx:resume" => "1"})
+    control(client, "phx_resume", %{token: token, ack: ack})
+    client
+  end
+
+  defp connect_ping(params) do
+    query = URI.encode_query(Map.merge(%{"vsn" => "2.0.0", "phx:resumable" => "1"}, params))
     url = "ws://127.0.0.1:#{@port}/ws/ping/websocket?" <> query
     {:ok, client} = WebsocketClient.connect(self(), url, :noop)
-    assert_receive {:text, "[null,null,\"phoenix\",\"phx_session\"," <> _ = session}
+    client
+  end
 
-    [nil, nil, "phoenix", "phx_session", %{"token" => token}] =
-      Phoenix.json_library().decode!(session)
-
-    {client, token}
+  # returns the payload of a control message from the session of a ping socket
+  defp assert_ping_control(event) do
+    prefix = ~s([null,null,"phoenix","#{event}",)
+    size = byte_size(prefix)
+    assert_receive {:text, <<^prefix::binary-size(^size), _::binary>> = text}
+    [nil, nil, "phoenix", ^event, payload] = Phoenix.json_library().decode!(text)
+    payload
   end
 
   defp join(client, topic) do
@@ -268,12 +284,17 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
       test "drops the messages the client acknowledged" do
         {client, token} = new_session()
         join(client, "room:a")
-        session = session(token)
-        assert :queue.len(:sys.get_state(session).out) == 2
-
         control(client, "phx_ack", %{ack: 2})
-        Process.sleep(50)
-        assert :queue.is_empty(:sys.get_state(session).out)
+        # the session handles the ack before the echo, which comes over the same connection
+        echo(client, %{})
+        assert_receive %Message{event: "echo"}
+        drop(client)
+
+        # the client resumes with an older ack, but the session only has the echo left
+        _client = resume(token, 0)
+        assert_receive %Message{event: "phx_resumed", payload: %{"last" => 3}}
+        assert_receive %Message{event: "echo"}
+        refute_receive %Message{topic: "room:a"}, 50
       end
 
       test "drops the messages of the previous connection the client sends again" do
@@ -401,10 +422,12 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         WebsocketClient.send(client, {:ping, "123"})
         assert_receive {:pong, "123"}
         assert_receive {:text, "ping:123"}
+        drop(client)
 
-        state = :sys.get_state(session(token))
-        assert state.in_seq == 0
-        assert state.out_seq == 1
+        # the session received no message and sends the text again
+        _client = resume_ping(token, 0)
+        assert %{"seq" => 0, "last" => 1} = assert_ping_control("phx_resumed")
+        assert_receive {:text, "ping:123"}
       end
 
       test "does not number the control frames the socket sends" do
@@ -414,11 +437,13 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         WebsocketClient.send(client, {:text, "ping:abc"})
         assert_receive {:ping, "abc"}
         assert_receive {:text, "pong:abc"}
+        drop(client)
 
-        state = :sys.get_state(session(token))
-        assert state.in_seq == 1
-        assert state.out_seq == 1
-        assert [{1, :text, "pong:abc"}] = :queue.to_list(state.out)
+        # the session sends the text again, but not the ping
+        _client = resume_ping(token, 0)
+        assert %{"seq" => 1, "last" => 1} = assert_ping_control("phx_resumed")
+        assert_receive {:text, "pong:abc"}
+        refute_receive {:ping, _}, 50
       end
 
       test "long polling cannot poll a WebSocket session" do
@@ -488,8 +513,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
       test "a WebSocket does not resume the session of another token with the same pid" do
         {client, token} = new_session()
         channel = join(client, "room:a")
-        session = session(token)
-        attached = :sys.get_state(session).client
         forged = forge_token(token, fn {:v1, id, pid, _topic} -> {:v1, id, pid, "other"} end)
 
         _other = resume(forged, 0)
@@ -497,7 +520,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         refute_received {:resume, _}
 
         # the session keeps its client
-        assert :sys.get_state(session).client == attached
         echo(client, %{"still" => "here"})
         assert_receive %Message{event: "echo", payload: %{"still" => "here"}}
         assert Process.whereis(:"room:a") == channel

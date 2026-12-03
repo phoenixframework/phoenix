@@ -943,9 +943,6 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           vsn = "2.0.0"
           session = join("/ws", "room:lobby", vsn, "1", @mode)
 
-          {:ok, {:v1, _id, server, _topic}} =
-            Phoenix.Token.verify(Endpoint, Atom.to_string(__MODULE__), session["token"])
-
           params =
             Map.merge(session, %{"phx:ack" => "0", "phx:resume" => "1", "resumed_with" => "a"})
 
@@ -953,12 +950,16 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           assert resp.body["status"] == 200
           assert [_reply, _user_entered, _joined] = resp.body["messages"]
 
-          # the resume callback stores resumed_with in assigns, so this verifies it ran
-          assert {_, %Phoenix.Socket{assigns: %{resumed_with: "a"}, transport: :longpoll}} =
-                   elem(:sys.get_state(server).handler, 1)
-
           # the channel keeps running
           assert Process.whereis(:"room:lobby")
+
+          # the resume callback assigns resumed_with, which channels joined afterwards
+          # push with their joined message
+          join_existing_session("/ws", session, "room:resumed", vsn, "2", "2")
+          messages = poll_until(vsn, session, &match?(%Message{event: "joined"}, &1))
+
+          assert %Message{payload: %{"resumed_with" => "a"}} =
+                   Enum.find(messages, &match?(%Message{event: "joined"}, &1))
         end
 
         test "#{@mode}: answers the poll that resumes without waiting for messages" do
