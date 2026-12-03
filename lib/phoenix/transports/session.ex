@@ -377,8 +377,9 @@ defmodule Phoenix.Transports.Session do
 
   defp detach(state), do: state
 
-  # The client has a window to resume the session. When it has messages left to
-  # acknowledge, it must do so within the window that started with them.
+  # A pipe with nothing to acknowledge can be idle for longer than the window, so when
+  # it goes away, the client gets a new window to resume the session. When it has
+  # messages left to acknowledge, it must do so within the window that started with them.
   defp lost_client(%{acked: acked, sent: acked} = state), do: %{state | acked_at: now_ms()}
   defp lost_client(state), do: state
 
