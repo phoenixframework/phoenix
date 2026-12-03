@@ -72,10 +72,12 @@ defmodule Phoenix.TokenTest do
 
     test "supports signed_at in seconds" do
       seconds_in_day = 24 * 60 * 60
-      day_ago_seconds = System.system_time(:second) - seconds_in_day
+      # Plug.Crypto checks the age against System.os_time(:millisecond).
+      # signed_at is truncated to whole seconds, so allow several seconds of slack.
+      day_ago_seconds = System.os_time(:second) - seconds_in_day
       token = Token.sign(conn(), "id", 1, signed_at: day_ago_seconds)
-      assert Token.verify(conn(), "id", token, max_age: seconds_in_day + 1) == {:ok, 1}
-      assert Token.verify(conn(), "id", token, max_age: seconds_in_day - 1) == {:error, :expired}
+      assert Token.verify(conn(), "id", token, max_age: seconds_in_day + 10) == {:ok, 1}
+      assert Token.verify(conn(), "id", token, max_age: seconds_in_day - 10) == {:error, :expired}
     end
 
     test "passes key_iterations options to key generator" do
