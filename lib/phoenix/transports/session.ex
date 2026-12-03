@@ -178,16 +178,6 @@ defmodule Phoenix.Transports.Session do
     reject(state, client_ref, ref)
   end
 
-  def handle_info({:dispatch, client_ref, _body, ref}, %{transport: transport} = state)
-      when transport != :longpoll do
-    reject(state, client_ref, ref)
-  end
-
-  def handle_info({:flush, client_ref, ref}, %{transport: transport} = state)
-      when transport != :longpoll do
-    reject(state, client_ref, ref)
-  end
-
   ## Incoming messages
 
   def handle_info({:dispatch, client_ref, body, ref, seq}, state) do
