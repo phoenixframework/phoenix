@@ -952,6 +952,55 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
           assert log =~
                    "Ignoring unmatched topic \"unmatched-topic\" in Phoenix.Integration.WebSocketChannelsTest.UserSocket"
         end
+
+        test "warns for unmatched topic that is not a string" do
+          {:ok, sock} =
+            WebsocketClient.connect(self(), "#{@vsn_path}&logging=enabled", @serializer)
+
+          log =
+            capture_log(fn ->
+              WebsocketClient.join(sock, %{"not" => "a string"}, %{})
+
+              assert_receive %Message{
+                event: "phx_reply",
+                topic: %{"not" => "a string"},
+                payload: %{"response" => %{"reason" => "unmatched topic"}}
+              }
+            end)
+
+          assert log =~ ~s(Ignoring unmatched topic %{"not" => "a string"})
+        end
+
+        for frame <- [
+              {:text, "not json"},
+              {:text, ~s({"topic":"phoenix","event":"heartbeat","ref":"1"})},
+              {:binary, <<0, 1>>}
+            ] do
+          @frame frame
+
+          test "closes with a protocol error on undecodable #{inspect(frame)}" do
+            # The user id ends up in the socket assigns and process label,
+            # which a crash report of the transport process would log.
+            user_id = "undecodable-#{System.unique_integer([:positive])}"
+
+            {:ok, sock} =
+              WebsocketClient.connect(
+                self(),
+                "#{@vsn_path}&logging=enabled&user_id=#{user_id}",
+                :noop
+              )
+
+            log =
+              capture_log(fn ->
+                :ok = WebsocketClient.send(sock, @frame)
+                assert_receive {:close, 1002, ""}
+              end)
+
+            assert log =~ "could not decode an incoming message"
+            refute log =~ user_id
+            refute log =~ "%Phoenix.Socket{"
+          end
+        end
       end
     end
 
