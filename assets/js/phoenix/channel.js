@@ -107,7 +107,7 @@ export default class Channel {
    * Subscribes on channel events
    *
    * Subscription returns a ref counter, which can be used later to
-   * unsubscribe the exact event listener
+   * unsubscribe the exact event listener.
    *
    * @example
    * const ref1 = channel.on("event", do_stuff)
@@ -158,7 +158,7 @@ export default class Channel {
   /**
    * Sends a message `event` to phoenix with the payload `payload`.
    * Phoenix receives this in the `handle_in(event, payload, socket)`
-   * function. if phoenix replies or it times out (default 10000ms),
+   * function. If Phoenix replies or it times out (default 10000ms),
    * then optionally the reply can be received.
    *
    * @example
@@ -190,9 +190,9 @@ export default class Channel {
   /** Leaves the channel
    *
    * Unsubscribes from server events, and
-   * instructs channel to terminate on server
+   * instructs channel to terminate on server.
    *
-   * Triggers onClose() hooks
+   * Triggers onClose() hooks.
    *
    * To receive leave acknowledgements, use the `receive`
    * hook to bind to the server ack, ie:
@@ -227,7 +227,7 @@ export default class Channel {
    * Receives all events for specialized message handling
    * before dispatching to the channel callbacks.
    *
-   * Must return the payload, modified or unmodified
+   * Must return the payload, modified or unmodified.
    * @param {string} event
    * @param {Object} payload
    * @param {integer} ref
