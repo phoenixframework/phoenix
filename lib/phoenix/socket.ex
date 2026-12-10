@@ -82,6 +82,14 @@ defmodule Phoenix.Socket do
     * `:max_channels_per_transport` - the maximum number of channels that may be
       joined per transport process. Defaults to `100`.
 
+    * `:max_parse_heap_size` - the maximum memory, in words, used to decode an
+      incoming message. If decoding needs more, an error is logged and the
+      socket is closed. Defaults to `4_000_000` words (32MB on 64-bit systems).
+      Messages larger than `:max_parse_heap_size` divided by 16 bytes are
+      decoded in a separate process whose heap is limited to this size.
+      Use `:infinity` to decode all messages in the socket process without
+      a limit.
+
   ## Garbage collection
 
   It's possible to force garbage collection in the transport process after
@@ -203,6 +211,13 @@ defmodule Phoenix.Socket do
   alias Phoenix.Socket
   alias Phoenix.Socket.{Broadcast, Message, Reply}
 
+  @max_parse_heap_size 4_000_000
+
+  # Messages decoded in a separate process start with a heap of 2 bytes per
+  # message byte (1 word per 4 bytes), capped at an eighth of the limit. This
+  # avoids most garbage collections while the heap grows.
+  @heap_hint_divisor 4
+
   @doc """
   Receives the socket params and authenticates the connection.
 
@@ -300,6 +315,7 @@ defmodule Phoenix.Socket do
       @before_compile Phoenix.Socket
       Module.register_attribute(__MODULE__, :phoenix_channels, accumulate: true)
       @phoenix_socket_options unquote(opts)
+      Phoenix.Socket.__validate_options__!(@phoenix_socket_options)
 
       ## Callbacks
 
@@ -442,6 +458,21 @@ defmodule Phoenix.Socket do
 
   ## CALLBACKS IMPLEMENTATION
 
+  @doc false
+  def __validate_options__!(opts) do
+    case Keyword.fetch(opts, :max_parse_heap_size) do
+      {:ok, size} when (is_integer(size) and size > 0) or size == :infinity ->
+        :ok
+
+      {:ok, other} ->
+        raise ArgumentError,
+              ":max_parse_heap_size must be a positive integer or :infinity, got: #{inspect(other)}"
+
+      :error ->
+        :ok
+    end
+  end
+
   def __child_spec__(handler, opts, socket_options) do
     endpoint = Keyword.fetch!(opts, :endpoint)
     opts = Keyword.merge(socket_options, opts)
@@ -530,8 +561,73 @@ defmodule Phoenix.Socket do
   end
 
   def __in__({payload, opts}, {state, socket}) do
-    %{topic: topic} = message = socket.serializer.decode!(payload, opts)
-    handle_in(Map.get(state.channels, topic), message, state, socket)
+    case decode(payload, opts, state.max_parse_heap_size, socket.serializer) do
+      {:ok, %{topic: topic} = message} ->
+        handle_in(Map.get(state.channels, topic), message, state, socket)
+
+      :too_large ->
+        Logger.error(
+          "Closing socket #{inspect(socket.handler)} (id: #{inspect(socket.id)}) because a " <>
+            "message of #{IO.iodata_length(payload)} bytes needs more memory to decode than " <>
+            ":max_parse_heap_size allows (#{state.max_parse_heap_size} words). To accept " <>
+            "larger messages, increase :max_parse_heap_size in use Phoenix.Socket"
+        )
+
+        {:stop, {:shutdown, :max_parse_heap_size}, {state, socket}}
+    end
+  end
+
+  # Decodes small messages in the socket process. Larger messages are decoded
+  # in a separate process with a limited heap, as a decoded message can need
+  # many times more memory than its size on the wire.
+  defp decode(payload, opts, :infinity, serializer) do
+    {:ok, serializer.decode!(payload, opts)}
+  end
+
+  defp decode(payload, opts, max_parse_heap_size, serializer) do
+    size = IO.iodata_length(payload)
+
+    if size <= div(max_parse_heap_size, 16) do
+      {:ok, serializer.decode!(payload, opts)}
+    else
+      decode_in_worker(payload, opts, size, max_parse_heap_size, serializer)
+    end
+  end
+
+  # The process exits with the result as its exit reason,
+  # so the result is copied to the socket process once.
+  defp decode_in_worker(payload, opts, size, max_parse_heap_size, serializer) do
+    min_heap_size = min(div(size, @heap_hint_divisor), div(max_parse_heap_size, 8))
+
+    {pid, ref} =
+      :erlang.spawn_opt(
+        fn -> exit(run_decoder(payload, opts, serializer)) end,
+        [
+          :monitor,
+          min_heap_size: min_heap_size,
+          max_heap_size: %{size: max_parse_heap_size, kill: true, error_logger: false}
+        ]
+      )
+
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:ok, message}} ->
+        {:ok, message}
+
+      {:DOWN, ^ref, :process, ^pid, {:raise, kind, reason, stack}} ->
+        :erlang.raise(kind, reason, stack)
+
+      {:DOWN, ^ref, :process, ^pid, :killed} ->
+        :too_large
+
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        exit(reason)
+    end
+  end
+
+  defp run_decoder(payload, opts, serializer) do
+    {:ok, serializer.decode!(payload, opts)}
+  catch
+    kind, reason -> {:raise, kind, reason, __STACKTRACE__}
   end
 
   def __info__({:DOWN, ref, _, pid, reason}, {state, socket}) do
@@ -613,7 +709,8 @@ defmodule Phoenix.Socket do
     state = %{
       channels: %{},
       channels_inverse: %{},
-      max_channels_per_transport: Keyword.get(options, :max_channels_per_transport, 100)
+      max_channels_per_transport: Keyword.get(options, :max_channels_per_transport, 100),
+      max_parse_heap_size: Keyword.get(options, :max_parse_heap_size, @max_parse_heap_size)
     }
 
     connect_result =
