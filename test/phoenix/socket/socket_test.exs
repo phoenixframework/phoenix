@@ -4,6 +4,22 @@ defmodule Phoenix.SocketTest do
   import Phoenix.Socket
   alias Phoenix.Socket.{Message, InvalidMessageError}
 
+  describe "options" do
+    test "validates :max_parse_heap_size" do
+      assert_raise ArgumentError,
+                   ":max_parse_heap_size must be a positive integer or :infinity, got: 0",
+                   fn ->
+                     defmodule InvalidParseHeapSizeSocket do
+                       use Phoenix.Socket, max_parse_heap_size: 0
+                     end
+                   end
+
+      defmodule UnlimitedParseHeapSizeSocket do
+        use Phoenix.Socket, max_parse_heap_size: :infinity
+      end
+    end
+  end
+
   describe "messages" do
     test "from_map! converts a map with string keys into a %Message{}" do
       msg = Message.from_map!(%{"topic" => "c", "event" => "e", "payload" => "", "ref" => "r"})
