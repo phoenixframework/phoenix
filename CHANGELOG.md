@@ -12,6 +12,11 @@ Then once you start an application, you will get a warning about the `:pubsub` k
 
 Phoenix built-in guides have been restructured and revamped, providing a better navigation structure and more content.
 
+## 1.5.17 (2026-12-10)
+
+### Security fixes
+- [CVE-2026-121807](https://github.com/phoenixframework/phoenix/security/advisories/GHSA-mp48-9ff3-7rrv): Excessive memory use when decoding socket messages
+
 ## 1.5.16 (2026-11-20)
 
 ### Security fixes
