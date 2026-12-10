@@ -20,9 +20,9 @@ defmodule Phoenix.Integration.CodeGeneration.AppWithMySQLAdapterScopesTest do
         modify_file(Path.join(app_root_path, "lib/my_scope_web/router.ex"), fn file ->
           String.replace(
             file,
-            "live \"/users/settings/confirm-email/:token\", UserLive.Settings, :confirm_email",
+            "live \"/users/settings/confirm-email\", UserLive.Settings, :confirm_email",
             """
-            live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+            live "/users/settings/confirm-email", UserLive.Settings, :confirm_email
 
                   live "/posts", PostLive.Index, :index
                   live "/posts/new", PostLive.Form, :new
