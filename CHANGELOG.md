@@ -46,6 +46,11 @@ styled with Tailwind CSS by default. You can opt-out of Tailwind CSS with the `-
 flag (the Tailwind CSS classes are kept in the generated components as reference for
 future styling).
 
+## 1.7.26 (2026-12-10)
+
+### Security fixes
+- [CVE-2026-121807](https://github.com/phoenixframework/phoenix/security/advisories/GHSA-mp48-9ff3-7rrv): Excessive memory use when decoding socket messages
+
 ## 1.7.25 (2026-11-20)
 
 ### Security fixes
