@@ -107,6 +107,19 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
     end
   end
 
+  defmodule ParseLimitedUserSocket do
+    use Phoenix.Socket, max_parse_heap_size: 16_000
+
+    channel "room:*", RoomChannel
+
+    def connect(params, socket) do
+      unless params["logging"] == "enabled", do: Logger.disable(self())
+      {:ok, socket}
+    end
+
+    def id(_socket), do: nil
+  end
+
   defmodule Endpoint do
     use Phoenix.Endpoint, otp_app: :phoenix
 
@@ -118,6 +131,13 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
       ]
 
     socket "/ws/admin", UserSocket,
+      longpoll: [
+        window_ms: 200,
+        pubsub_timeout_ms: 200,
+        check_origin: ["//example.com"]
+      ]
+
+    socket "/ws/parse_limited", ParseLimitedUserSocket,
       longpoll: [
         window_ms: 200,
         pubsub_timeout_ms: 200,
@@ -409,6 +429,43 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
       assert_receive({:DOWN, _, :process, ^channel, {:shutdown, :inactive}}, 5000)
       resp = poll(:post, "/ws", @vsn, session)
       assert resp.body["status"] == 410
+    end
+
+    test "#{@mode}: closes the socket when a message needs more than max_parse_heap_size" do
+      topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+
+      session =
+        join("/ws/parse_limited", topic, @vsn, "1", @mode, %{}, %{"logging" => "enabled"})
+
+      %{transport_pid: server} = :sys.get_state(Process.whereis(String.to_atom(topic)))
+      ref = Process.monitor(server)
+
+      resp =
+        poll(:post, "/ws/parse_limited", @vsn, session, %{
+          "topic" => topic,
+          "event" => "new_msg",
+          "ref" => "2",
+          "payload" => %{"body" => "hi!"}
+        })
+
+      assert resp.body["status"] == 200
+
+      log =
+        capture_log(fn ->
+          # Decoding 300_000 integers needs more than 16_000 words
+          poll(:post, "/ws/parse_limited", @vsn, session, %{
+            "topic" => topic,
+            "event" => "new_msg",
+            "ref" => "3",
+            "payload" => %{"body" => List.duplicate(1, 300_000)}
+          })
+
+          assert_receive {:DOWN, ^ref, :process, ^server, {:shutdown, :max_parse_heap_size}},
+                         5_000
+        end)
+
+      assert log =~ "needs more memory to decode than :max_parse_heap_size allows"
+      assert poll(:post, "/ws/parse_limited", @vsn, session).body["status"] == 410
     end
 
     test "#{@mode}: rejects the 101st channel join by default" do

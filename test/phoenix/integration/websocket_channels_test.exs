@@ -167,6 +167,28 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
     def id(_socket), do: nil
   end
 
+  defmodule ParseLimitedUserSocket do
+    use Phoenix.Socket, max_parse_heap_size: 16_000
+
+    channel "room:*", RoomChannel
+
+    def connect(params, socket) do
+      unless params["logging"] == "enabled", do: Logger.disable(self())
+      {:ok, socket}
+    end
+
+    def id(_socket), do: nil
+  end
+
+  defmodule ParseUnlimitedUserSocket do
+    use Phoenix.Socket, max_parse_heap_size: :infinity
+
+    channel "room:*", RoomChannel
+
+    def connect(_params, socket), do: {:ok, socket}
+    def id(_socket), do: nil
+  end
+
   defmodule Endpoint do
     use Phoenix.Endpoint, otp_app: :phoenix
 
@@ -188,6 +210,18 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
       ]
 
     socket "/ws/limited", LimitedUserSocket,
+      websocket: [
+        check_origin: ["//example.com"],
+        timeout: 200
+      ]
+
+    socket "/ws/parse_limited", ParseLimitedUserSocket,
+      websocket: [
+        check_origin: ["//example.com"],
+        timeout: 200
+      ]
+
+    socket "/ws/parse_unlimited", ParseUnlimitedUserSocket,
       websocket: [
         check_origin: ["//example.com"],
         timeout: 200
@@ -352,6 +386,75 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
           ref: "2",
           topic: "room:limited-2"
         }
+      end
+
+      test "decodes messages within max_parse_heap_size" do
+        {:ok, sock} =
+          WebsocketClient.connect(
+            self(),
+            "ws://127.0.0.1:#{@port}/ws/parse_limited/websocket?vsn=#{@vsn}",
+            @serializer
+          )
+
+        topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+        WebsocketClient.join(sock, topic, %{})
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+        # Messages up to 1_000 bytes are decoded in the socket process,
+        # larger ones in a separate process with a limited heap
+        WebsocketClient.send_event(sock, topic, "new_msg", %{body: "hi!"})
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "2"}
+
+        WebsocketClient.send_event(sock, topic, "new_msg", %{body: String.duplicate("a", 2_000)})
+
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "3"}
+      end
+
+      test "closes the socket when a message needs more than max_parse_heap_size" do
+        {:ok, sock} =
+          WebsocketClient.connect(
+            self(),
+            "ws://127.0.0.1:#{@port}/ws/parse_limited/websocket?vsn=#{@vsn}&logging=enabled",
+            @serializer
+          )
+
+        topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+        WebsocketClient.join(sock, topic, %{})
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+        %{transport_pid: transport} = :sys.get_state(Process.whereis(String.to_atom(topic)))
+        ref = Process.monitor(transport)
+
+        log =
+          capture_log(fn ->
+            # Decoding 300_000 integers needs more than 16_000 words
+            WebsocketClient.send_event(sock, topic, "new_msg", %{
+              body: List.duplicate(1, 300_000)
+            })
+
+            assert_receive {:DOWN, ^ref, :process, ^transport, _reason}, 5_000
+          end)
+
+        assert log =~
+                 "needs more memory to decode than :max_parse_heap_size allows (16000 words)"
+      end
+
+      test "decodes all messages in the socket process with max_parse_heap_size: :infinity" do
+        {:ok, sock} =
+          WebsocketClient.connect(
+            self(),
+            "ws://127.0.0.1:#{@port}/ws/parse_unlimited/websocket?vsn=#{@vsn}",
+            @serializer
+          )
+
+        topic = "room:parse-unlimited-#{System.unique_integer([:positive])}"
+        WebsocketClient.join(sock, topic, %{})
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+        WebsocketClient.send_event(sock, topic, "new_msg", %{body: List.duplicate(1, 300_000)})
+
+        assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "2"},
+                       5_000
       end
 
       test "transport x_headers are extracted to the socket connect_info" do
