@@ -14,6 +14,22 @@ defmodule Phoenix.SocketTest do
     def id(_socket), do: nil
   end
 
+  describe "options" do
+    test "validates :max_parse_heap_size" do
+      assert_raise ArgumentError,
+                   ":max_parse_heap_size must be a positive integer or :infinity, got: 0",
+                   fn ->
+                     defmodule InvalidParseHeapSizeSocket do
+                       use Phoenix.Socket, max_parse_heap_size: 0
+                     end
+                   end
+
+      defmodule UnlimitedParseHeapSizeSocket do
+        use Phoenix.Socket, max_parse_heap_size: :infinity
+      end
+    end
+  end
+
   describe "__channel__" do
     test "returns the correct channel handler module" do
       assert {FooChannel, []} == UserSocket.__channel__("foo:1")

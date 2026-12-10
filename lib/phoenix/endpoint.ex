@@ -783,13 +783,26 @@ defmodule Phoenix.Endpoint do
   defp put_socket_opts(transport_opts, opts) do
     transport_opts = Keyword.put(transport_opts, :auth_token, opts[:auth_token])
 
-    case Keyword.fetch(opts, :max_channels_per_transport) do
-      {:ok, max} when is_integer(max) and max > 0 ->
-        Keyword.put(transport_opts, :max_channels_per_transport, max)
+    transport_opts =
+      case Keyword.fetch(opts, :max_channels_per_transport) do
+        {:ok, max} when is_integer(max) and max > 0 ->
+          Keyword.put(transport_opts, :max_channels_per_transport, max)
+
+        {:ok, other} ->
+          raise ArgumentError,
+                ":max_channels_per_transport must be a positive integer, got: #{inspect(other)}"
+
+        :error ->
+          transport_opts
+      end
+
+    case Keyword.fetch(opts, :max_parse_heap_size) do
+      {:ok, size} when (is_integer(size) and size > 0) or size == :infinity ->
+        Keyword.put(transport_opts, :max_parse_heap_size, size)
 
       {:ok, other} ->
         raise ArgumentError,
-              ":max_channels_per_transport must be a positive integer, got: #{inspect(other)}"
+              ":max_parse_heap_size must be a positive integer or :infinity, got: #{inspect(other)}"
 
       :error ->
         transport_opts
@@ -897,6 +910,22 @@ defmodule Phoenix.Endpoint do
           socket "/live", Phoenix.LiveView.Socket,
             websocket: [connect_info: [session: @session_options]],
             max_channels_per_transport: 200
+
+    * `:max_parse_heap_size` - the maximum memory, in words, used to decode
+      an incoming message. A decoded message can need many times more memory
+      than its size on the wire. Messages larger than `:max_parse_heap_size`
+      divided by 16 bytes are decoded in a separate process whose heap is
+      limited to this size. If decoding needs more, an error is logged and
+      the socket is closed, which also closes its channels. Smaller messages
+      are decoded in the socket process. Applies to all transports of the
+      socket. Overrides the value given to `use Phoenix.Socket`, which defaults
+      to `4_000_000` words (32MB on 64-bit systems). Use `:infinity` to decode
+      all messages in the socket process without a limit. For example, to
+      accept messages that need up to roughly 80MB to decode:
+
+          socket "/live", Phoenix.LiveView.Socket,
+            websocket: [connect_info: [session: @session_options]],
+            max_parse_heap_size: 10_000_000
 
   You can also pass the options below on `use Phoenix.Socket`.
   The values specified here override the value in `use Phoenix.Socket`.

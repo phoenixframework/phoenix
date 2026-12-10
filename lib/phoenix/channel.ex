@@ -329,8 +329,10 @@ defmodule Phoenix.Channel do
   the process heap and, by default, do not count towards the limit.
 
   This only limits the channel process. Incoming messages are first received
-  and decoded by the socket process, whose payload size can be limited with
-  the `:max_frame_size` option in `Phoenix.Endpoint.socket/3`.
+  and decoded by the socket process. The memory used to decode a message is
+  limited by the `:max_parse_heap_size` option in `Phoenix.Endpoint.socket/3`.
+  For WebSockets, the size of a message on the wire can also be limited with
+  the `:max_frame_size` option.
 
   ## Shutdown
 

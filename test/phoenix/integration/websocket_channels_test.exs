@@ -204,6 +204,20 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
       ],
       max_channels_per_transport: 1
 
+    socket "/ws/parse_limited", UserSocket,
+      websocket: [
+        check_origin: ["//example.com"],
+        timeout: 200
+      ],
+      max_parse_heap_size: 16_000
+
+    socket "/ws/parse_unlimited", UserSocket,
+      websocket: [
+        check_origin: ["//example.com"],
+        timeout: 200
+      ],
+      max_parse_heap_size: :infinity
+
     socket "/ws/endpoint_override", LimitedUserSocket,
       websocket: [
         check_origin: ["//example.com"],
@@ -439,6 +453,76 @@ defmodule Phoenix.Integration.WebSocketChannelsTest do
             ref: "2",
             topic: "room:limited-2"
           }
+        end
+
+        test "decodes messages within max_parse_heap_size given to socket/3" do
+          {:ok, sock} =
+            WebsocketClient.connect(
+              self(),
+              "ws://127.0.0.1:#{@port}/ws/parse_limited/websocket?vsn=#{@vsn}",
+              @serializer
+            )
+
+          topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+          WebsocketClient.join(sock, topic, %{})
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+          # Messages up to 1_000 bytes are decoded in the socket process,
+          # larger ones in a separate process with a limited heap
+          WebsocketClient.send_event(sock, topic, "new_msg", %{body: "hi!"})
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "2"}
+
+          WebsocketClient.send_event(sock, topic, "new_msg", %{body: String.duplicate("a", 2_000)})
+
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "3"}
+        end
+
+        test "closes the socket when a message needs more than max_parse_heap_size" do
+          {:ok, sock} =
+            WebsocketClient.connect(
+              self(),
+              "ws://127.0.0.1:#{@port}/ws/parse_limited/websocket?vsn=#{@vsn}&logging=enabled",
+              @serializer
+            )
+
+          topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+          WebsocketClient.join(sock, topic, %{})
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+          %{transport_pid: transport} = :sys.get_state(Process.whereis(String.to_atom(topic)))
+          ref = Process.monitor(transport)
+
+          log =
+            capture_log(fn ->
+              # Decoding 300_000 integers needs more than 16_000 words
+              WebsocketClient.send_event(sock, topic, "new_msg", %{
+                body: List.duplicate(1, 300_000)
+              })
+
+              # Bandit exits with the stop reason, Cowboy exits normally
+              assert_receive {:DOWN, ^ref, :process, ^transport, _reason}, 5_000
+            end)
+
+          assert log =~
+                   "needs more memory to decode than :max_parse_heap_size allows (16000 words)"
+        end
+
+        test "decodes all messages in the socket process with max_parse_heap_size: :infinity" do
+          {:ok, sock} =
+            WebsocketClient.connect(
+              self(),
+              "ws://127.0.0.1:#{@port}/ws/parse_unlimited/websocket?vsn=#{@vsn}",
+              @serializer
+            )
+
+          topic = "room:parse-unlimited-#{System.unique_integer([:positive])}"
+          WebsocketClient.join(sock, topic, %{})
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "1"}
+
+          WebsocketClient.send_event(sock, topic, "new_msg", %{body: List.duplicate(1, 300_000)})
+
+          assert_receive %Message{event: "phx_reply", payload: %{"status" => "ok"}, ref: "2"},
+                         5_000
         end
 
         test "max_channels_per_transport given to socket/3 overrides the use Phoenix.Socket value" do

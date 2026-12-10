@@ -469,5 +469,31 @@ defmodule Phoenix.Endpoint.EndpointTest do
         socket "/ws", UserSocket, longpoll: true, max_channels_per_transport: 0
       end
     end
+
+    assert_raise ArgumentError,
+                 ~r/:max_parse_heap_size must be a positive integer or :infinity/,
+                 fn ->
+                   defmodule MyInvalidSocketEndpoint5 do
+                     use Phoenix.Endpoint, otp_app: :phoenix
+
+                     socket "/ws", UserSocket, max_parse_heap_size: 0
+                   end
+                 end
+
+    assert_raise ArgumentError,
+                 ~r/:max_parse_heap_size must be a positive integer or :infinity/,
+                 fn ->
+                   defmodule MyInvalidSocketEndpoint6 do
+                     use Phoenix.Endpoint, otp_app: :phoenix
+
+                     socket "/ws", UserSocket, longpoll: true, max_parse_heap_size: %{size: 1_000}
+                   end
+                 end
+
+    defmodule MyUnlimitedParseSocketEndpoint do
+      use Phoenix.Endpoint, otp_app: :phoenix
+
+      socket "/ws", UserSocket, max_parse_heap_size: :infinity
+    end
   end
 end
