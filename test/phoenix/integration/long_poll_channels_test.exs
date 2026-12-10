@@ -163,6 +163,14 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
       ],
       max_channels_per_transport: 1
 
+    socket "/ws/parse_limited", UserSocket,
+      longpoll: [
+        window_ms: 200,
+        pubsub_timeout_ms: 200,
+        check_origin: ["//example.com"]
+      ],
+      max_parse_heap_size: 16_000
+
     socket "/ws/connect_info", UserSocketConnectInfo,
       longpoll: [
         window_ms: 200,
@@ -525,6 +533,43 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
                      topic: ^overflow_topic
                    }
                  ] = resp.body["messages"]
+        end
+
+        test "#{@mode}: closes the socket when a message needs more than max_parse_heap_size" do
+          topic = "room:parse-limited-#{System.unique_integer([:positive])}"
+
+          session =
+            join("/ws/parse_limited", topic, @vsn, "1", @mode, %{}, %{"logging" => "enabled"})
+
+          %{transport_pid: server} = :sys.get_state(Process.whereis(String.to_atom(topic)))
+          ref = Process.monitor(server)
+
+          resp =
+            poll(:post, "/ws/parse_limited", @vsn, session, %{
+              "topic" => topic,
+              "event" => "new_msg",
+              "ref" => "2",
+              "payload" => %{"body" => "hi!"}
+            })
+
+          assert resp.body["status"] == 200
+
+          log =
+            ExUnit.CaptureLog.capture_log(fn ->
+              # Decoding 300_000 integers needs more than 16_000 words
+              poll(:post, "/ws/parse_limited", @vsn, session, %{
+                "topic" => topic,
+                "event" => "new_msg",
+                "ref" => "3",
+                "payload" => %{"body" => List.duplicate(1, 300_000)}
+              })
+
+              assert_receive {:DOWN, ^ref, :process, ^server, {:shutdown, :max_parse_heap_size}},
+                             5_000
+            end)
+
+          assert log =~ "needs more memory to decode than :max_parse_heap_size allows"
+          assert poll(:post, "/ws/parse_limited", @vsn, session).body["status"] == 410
         end
 
         test "#{@mode}: honors max_channels_per_transport given to socket/3" do
