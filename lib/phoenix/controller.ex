@@ -88,7 +88,7 @@ defmodule Phoenix.Controller do
 
   You can also specify formats to render by calling `put_view/2`
   directly with a connection. For example, instead of inferring the
-  the view names from the controller, as done in:
+  view names from the controller, as done in:
 
       use Phoenix.Controller, formats: [:html, :json]
 
