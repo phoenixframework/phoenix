@@ -104,7 +104,7 @@ defmodule Mix.Tasks.Phx.Gen.Live do
   In some cases, you may wish to bootstrap HTML templates, LiveViews,
   and tests, but leave internal implementation of the context or schema
   to yourself. You can use the `--no-context` and `--no-schema` flags
-  flags for file generation control. Note `--no-context` implies `--no-schema`:
+  for file generation control. Note `--no-context` implies `--no-schema`:
 
   ```console
   $ mix phx.gen.live Accounts User users --no-context name:string
