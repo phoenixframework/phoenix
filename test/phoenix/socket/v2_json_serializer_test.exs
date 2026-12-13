@@ -116,6 +116,42 @@ defmodule Phoenix.Socket.V2.JSONSerializerTest do
              decode!(@serializer, @v2_msg_json, opcode: :text)
   end
 
+  test "decode!/2 keeps binary and integer refs from JSON" do
+    ref = String.duplicate("r", 255)
+    json = Phoenix.json_library().encode!(["1", ref, "t", "e", %{}])
+
+    assert %Message{join_ref: "1", ref: ^ref} = decode!(@serializer, json, opcode: :text)
+
+    json = Phoenix.json_library().encode!([0, 9_007_199_254_740_991, "t", "e", %{}])
+
+    assert %Message{join_ref: 0, ref: 9_007_199_254_740_991} =
+             decode!(@serializer, json, opcode: :text)
+  end
+
+  test "decode!/2 raises on invalid refs from JSON" do
+    for invalid <- [
+          %{"a" => 1},
+          [1, 2],
+          1.5,
+          true,
+          -1,
+          9_007_199_254_740_992,
+          String.duplicate("r", 256)
+        ] do
+      json = Phoenix.json_library().encode!(["1", invalid, "t", "e", %{}])
+
+      assert_raise Phoenix.Socket.InvalidMessageError, ~r/invalid ref/, fn ->
+        decode!(@serializer, json, opcode: :text)
+      end
+
+      json = Phoenix.json_library().encode!([invalid, "1", "t", "e", %{}])
+
+      assert_raise Phoenix.Socket.InvalidMessageError, ~r/invalid join_ref/, fn ->
+        decode!(@serializer, json, opcode: :text)
+      end
+    end
+  end
+
   test "fastlane!/1 encodes a broadcast into a message as JSON" do
     msg = %Broadcast{topic: "t", event: "e", payload: %{m: 1}}
     assert fastlane!(@serializer, msg) == @v2_fastlane_json
