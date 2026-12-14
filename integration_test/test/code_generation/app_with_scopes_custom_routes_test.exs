@@ -367,9 +367,9 @@ defmodule Phoenix.Integration.CodeGeneration.AppWithScopesCustomRoutesTest do
             "{ScRoutesWeb.UserAuth, :require_authenticated}, {ScRoutesWeb.UserAuth, :assign_org_to_scope}"
           )
           |> String.replace(
-            "live \"/users/settings/confirm-email/:token\", UserLive.Settings, :confirm_email",
+            "live \"/users/settings/confirm-email\", UserLive.Settings, :confirm_email",
             """
-            live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+            live "/users/settings/confirm-email", UserLive.Settings, :confirm_email
 
             live "/orgs/:slug/posts", PostLive.Index, :index
             live "/orgs/:slug/posts/new", PostLive.Form, :new

@@ -22,6 +22,11 @@
     which requires `phoenix_pubsub` v2.4. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy
     Phoenix v1.8.16 or a later v1.8 release first.
+  * [phx.gen.auth] Magic link and email change URLs now pass the token as a
+    query parameter, such as `/users/log-in/confirm?token=...`, instead of a
+    path parameter. Phoenix does not log the query string, and the default
+    `:filter_parameters` filters `token`, so the token no longer appears in
+    the request logs
 
 ## v1.8
 
