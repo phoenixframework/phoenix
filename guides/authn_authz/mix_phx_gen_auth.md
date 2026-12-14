@@ -127,6 +127,10 @@ The generated code is not integrated with any system to send SMSes or emails for
 
 Note that if you generated your Phoenix project with `mix phx.new`, your project is configured to use [Swoosh](https://swoosh.hexdocs.pm/Swoosh.html) mailer by default. To view notifier emails during development with Swoosh, navigate to `/dev/mailbox`.
 
+### Change password URL
+
+The generated router includes a `/.well-known/change-password` route that redirects to the settings page, as described in the [W3C "A Well-Known URL for Changing Passwords" specification](https://w3c.github.io/webappsec-change-password-url/). Password managers use it to send users straight to the page where they can change a compromised password. The route is only generated on the first run of `mix phx.gen.auth`. If your router already has it, later runs leave it as is.
+
 ### Concurrent tests
 
 The generated tests run concurrently if you are using a database that supports concurrent tests, which is the case of PostgreSQL.
