@@ -273,6 +273,7 @@ defmodule Phoenix.VerifiedRoutesTest do
       def images_baz, do: ~p"/images/baz"
       def images_gallery, do: ~p"/images-gallery"
       def images_suffix(suffix), do: ~p"/images#{suffix}"
+      def images_fragment(section), do: ~p"/images##{section}"
     end
 
     assert PathPrefixes.foo() == "/en/foo"
@@ -280,6 +281,7 @@ defmodule Phoenix.VerifiedRoutesTest do
     assert PathPrefixes.images_baz() == "/images/baz"
     assert PathPrefixes.images_gallery() == "/en/images-gallery"
     assert PathPrefixes.images_suffix("-gallery") == "/en/images-gallery"
+    assert PathPrefixes.images_fragment("section") == "/images#section"
   end
 
   test "static paths match only complete path segments" do

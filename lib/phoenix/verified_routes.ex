@@ -1103,11 +1103,13 @@ defmodule Phoenix.VerifiedRoutes do
   end
 
   defp static_path_rewrite?([literal | _rest], statics) when is_binary(literal) do
-    path = strip_query_and_fragment(literal)
-
-    Enum.find(statics, fn static ->
-      String.starts_with?(path, "/" <> static <> "/")
-    end)
+    if String.contains?(literal, ["?", "#"]) do
+      static_path?(literal, statics)
+    else
+      Enum.find(statics, fn static ->
+        String.starts_with?(literal, "/" <> static <> "/")
+      end)
+    end
   end
 
   defp static_path_rewrite?(_rewrite, _statics), do: nil
