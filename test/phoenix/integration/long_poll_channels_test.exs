@@ -1115,8 +1115,8 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
             "payload" => %{}
           })
 
-          # Drain the buffered join replies so the next GET is actually waiting.
-          poll(:get, "/ws", @vsn, session)
+          # Drain buffered join events so the next GET is actually waiting.
+          poll_until(@vsn, session, &match?(%Message{event: "joined"}, &1))
 
           poll_task = Task.async(fn -> poll(:get, "/ws", @vsn, session) end)
           assert :ok = wait_for_pending_poll()
