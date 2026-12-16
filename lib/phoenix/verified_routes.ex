@@ -1014,9 +1014,10 @@ defmodule Phoenix.VerifiedRoutes do
     {:<<>>, meta, segments} = route
     {path_rewrite, query_rewrite} = verify_segment(segments, route)
 
+    original_test_path = materialize_path(path_rewrite)
+
     path_rewrite =
-      if config.path_prefixes != [] and
-           static_path?(path_rewrite |> Enum.slice(0, 1) |> materialize_path(), config.statics) do
+      if config.path_prefixes != [] and static_path?(original_test_path, config.statics) do
         path_rewrite
       else
         compile_prefixes(config.path_prefixes, meta) ++ path_rewrite
@@ -1098,6 +1099,8 @@ defmodule Phoenix.VerifiedRoutes do
   end
 
   defp static_path?(path, statics) do
+    path = path |> String.split(~r/[?#]/, parts: 2) |> hd()
+
     Enum.find(statics, fn static ->
       prefix = "/" <> static
       path == prefix or String.starts_with?(path, prefix <> "/")

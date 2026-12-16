@@ -272,18 +272,21 @@ defmodule Phoenix.VerifiedRoutesTest do
       def bar, do: ~p"/bar"
       def images_baz, do: ~p"/images/baz"
       def images_gallery, do: ~p"/images-gallery"
+      def images_suffix(suffix), do: ~p"/images#{suffix}"
     end
 
     assert PathPrefixes.foo() == "/en/foo"
     assert PathPrefixes.bar() == "/en/bar"
     assert PathPrefixes.images_baz() == "/images/baz"
     assert PathPrefixes.images_gallery() == "/en/images-gallery"
+    assert PathPrefixes.images_suffix("-gallery") == "/en/images-gallery"
   end
 
   test "static paths match only complete path segments" do
     assert ~p"/images-gallery" == "/images-gallery"
     assert url(~p"/images-gallery") == "https://example.com/images-gallery"
     assert url(~p"/images/foo.png") == "https://static.example.com/images/foo.png"
+    assert url(~p"/images#section") == "https://static.example.com/images#section"
   end
 
   test "unverified_path" do
