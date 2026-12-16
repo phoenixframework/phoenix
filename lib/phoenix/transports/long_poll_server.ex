@@ -121,6 +121,11 @@ defmodule Phoenix.Transports.LongPoll.Server do
   end
 
   def terminate(reason, state) do
+    case state.client_ref do
+      {client_ref, ref} -> broadcast_from!(state, client_ref, {:closed, ref})
+      nil -> :ok
+    end
+
     %{handler: {handler, handler_state}} = state
     handler.terminate(reason, handler_state)
     :ok

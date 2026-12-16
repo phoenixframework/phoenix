@@ -1077,6 +1077,28 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           assert resp.body["status"] == 410
         end
 
+        test "a waiting poll is answered with 410 when its session disconnects" do
+          resp = poll(:get, "/ws", @vsn, %{"user_id" => "457"}, %{})
+          session = Map.take(resp.body, ["token"])
+
+          poll(:post, "/ws", @vsn, session, %{
+            "topic" => "room:lpwaitingpoll",
+            "event" => "phx_join",
+            "ref" => "1",
+            "payload" => %{}
+          })
+
+          # Drain the buffered join replies so the next GET is actually waiting.
+          poll(:get, "/ws", @vsn, session)
+
+          poll_task = Task.async(fn -> poll(:get, "/ws", @vsn, session) end)
+          Process.sleep(50)
+          Endpoint.broadcast("user_sockets:457", "disconnect", %{})
+
+          resp = Task.await(poll_task, 2_000)
+          assert resp.body["status"] == 410
+        end
+
         test "refuses non-matching versions" do
           log =
             capture_log(fn ->
