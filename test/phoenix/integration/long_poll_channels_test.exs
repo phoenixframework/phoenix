@@ -231,6 +231,33 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
   end
 
   # Polls until a message matching `fun` arrives and returns all messages received.
+  defp wait_for_pending_poll(attempts \\ 50) do
+    pending? =
+      Enum.any?(DynamicSupervisor.which_children(Phoenix.Transports.LongPoll.Supervisor), fn
+        {_, pid, _, _} when is_pid(pid) ->
+          try do
+            match?({_, _}, :sys.get_state(pid).client_ref)
+          catch
+            :exit, _ -> false
+          end
+
+        _ ->
+          false
+      end)
+
+    cond do
+      pending? ->
+        :ok
+
+      attempts > 0 ->
+        Process.sleep(5)
+        wait_for_pending_poll(attempts - 1)
+
+      true ->
+        flunk("timed out waiting for the long poll to register")
+    end
+  end
+
   defp poll_until(vsn, session, fun, acc \\ []) do
     resp = poll(:get, "/ws", vsn, session)
     assert resp.body["status"] == 200
@@ -1092,7 +1119,7 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           poll(:get, "/ws", @vsn, session)
 
           poll_task = Task.async(fn -> poll(:get, "/ws", @vsn, session) end)
-          Process.sleep(50)
+          assert :ok = wait_for_pending_poll()
           Endpoint.broadcast("user_sockets:457", "disconnect", %{})
 
           resp = Task.await(poll_task, 2_000)
