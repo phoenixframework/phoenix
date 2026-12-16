@@ -1098,7 +1098,10 @@ defmodule Phoenix.VerifiedRoutes do
   end
 
   defp static_path?(path, statics) do
-    Enum.find(statics, &String.starts_with?(path, "/" <> &1))
+    Enum.find(statics, fn static ->
+      prefix = "/" <> static
+      path == prefix or String.starts_with?(path, prefix <> "/")
+    end)
   end
 
   defp build_own_forward_path(conn, router, path) do
