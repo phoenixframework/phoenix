@@ -245,7 +245,17 @@ defmodule Phoenix.Socket.Transport do
   """
   @callback terminate(reason :: term, state) :: :ok
 
-  @optional_callbacks handle_control: 2, drainer_spec: 1
+  @doc """
+  Decides whether a client can resume the socket over a new WebSocket.
+
+  It receives the state returned by `c:connect/1`, before `c:init/1`, and must return
+  a boolean. When it returns `true`, the socket runs in its own process, which outlives
+  the WebSocket. If it is not implemented, the socket is not resumable. `Phoenix.Socket`
+  implements it for sockets with a `c:Phoenix.Socket.resumable?/1` callback.
+  """
+  @callback resumable_session?(state) :: boolean
+
+  @optional_callbacks handle_control: 2, drainer_spec: 1, resumable_session?: 1
 
   require Logger
 

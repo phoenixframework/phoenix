@@ -41,7 +41,7 @@ import Connection from "./connection"
  *
  * @param {boolean} [opts.resumable] - When true, uses the ResumableWebSocket transport, which
  * resumes the socket over a new WebSocket when the connection fails, without rejoining channels.
- * Requires the `:resumable` WebSocket option on the server. Disabled by default.
+ * Requires the `resumable?/1` callback of `Phoenix.Socket` on the server. Disabled by default.
  *
  * @param {boolean} [opts.debug] - When true, enables debug logging. Default false.
  *

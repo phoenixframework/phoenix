@@ -24,10 +24,11 @@
     long poll until they reload the page.
   * [phoenix.js] Resume WebSockets over a new connection without rejoining
     channels. Clients opt in with the new `resumable: true` socket option, which
-    requires the new `:resumable` WebSocket option of `Phoenix.Endpoint.socket/3`.
-    When the WebSocket fails or the heartbeat times out, the socket resumes its
-    session over a new WebSocket, and both sides send the messages the other side
-    missed. `:resumable` can also be an MFA that decides for each connection.
+    requires the new `c:Phoenix.Socket.resumable?/1` callback on the server. When
+    the WebSocket fails or the heartbeat times out, the socket resumes its session
+    over a new WebSocket, and both sides send the messages the other side missed.
+    Sockets that implement `Phoenix.Socket.Transport` directly can use the new
+    `c:Phoenix.Socket.Transport.resumable_session?/1` callback
   * The longpoll session token is now sent in a `x-phoenix-longpoll-token`
     header instead of the query string. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy

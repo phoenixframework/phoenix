@@ -107,15 +107,14 @@
  * to apply while suspended.
  *
  * WebSockets resume the same way with the `resumable` option, which also requires the
- * `:resumable` WebSocket option in your endpoint:
+ * `resumable?/1` callback in your socket:
  *
  * ```
  * let socket = new Socket("/socket", {resumable: true})
  * ```
  *
  * ```elixir
- * socket "/socket", UserSocket,
- *   websocket: [resumable: true]
+ * def resumable?(socket), do: socket.assigns[:user_id] != nil
  * ```
  *
  * When the WebSocket fails, or the heartbeat times out, the socket resumes its session
