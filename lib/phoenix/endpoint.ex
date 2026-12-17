@@ -1122,8 +1122,9 @@ defmodule Phoenix.Endpoint do
       which requires the V2 serializer. Each socket then runs in its own process,
       which keeps the messages the client did not acknowledge yet and stays alive for
       `:window_ms` times 1.5 after the WebSocket failed. A resumed socket does not invoke
-      `c:Phoenix.Socket.connect/3`. Implement `c:Phoenix.Socket.resume/3` to check
-      the new connection instead.
+      `c:Phoenix.Socket.connect/3` again, so it ignores the params and `:connect_info`
+      of the new connection. To revoke the access of a client, disconnect its socket,
+      see `c:Phoenix.Socket.id/1`.
 
       To decide for each connection, pass a function as MFA tuple instead of `true`.
       It runs after `c:Phoenix.Socket.connect/3` accepted a new connection and must

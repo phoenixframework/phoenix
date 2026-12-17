@@ -37,8 +37,8 @@ let isHeartbeat = (data, pattern) => typeof(data) === "string" && pattern.test(d
  */
 export default class ResumableWebSocket {
   constructor(endPoint, protocols){
-    // the URL and subprotocols of a new WebSocket, which the socket replaces
-    // so that we resume with its current params and auth token
+    // the URL and subprotocols of a new WebSocket, which the socket
+    // replaces so that we connect with its current ones
     this.connectionInfo = () => ({endPoint, protocols})
     this.binaryTypeValue = "arraybuffer"
     this.resumeTimeout = RESUME_TIMEOUT_MS

@@ -66,39 +66,45 @@ defmodule Phoenix.Transports.WebSocket do
         conn
 
       %{params: params} = conn ->
-        keys = Keyword.get(opts, :connect_info, [])
-
-        connect_info =
-          Transport.connect_info(conn, endpoint, keys, Keyword.take(opts, @connect_info_opts))
-
-        config = %{
-          endpoint: endpoint,
-          transport: :websocket,
-          options: opts,
-          params: Map.drop(params, @resume_params),
-          connect_info: connect_info
-        }
-
         case resumable(params, opts) do
-          :resume ->
-            upgrade(conn, Pipe, {:resume, endpoint, opts, config}, opts)
-
-          :new ->
-            connect(conn, handler, config, opts, fn arg ->
-              if resumable?(opts[:resumable], config) do
-                start_session(conn, endpoint, handler, arg, opts)
-              else
-                upgrade(conn, handler, arg, opts)
-              end
-            end)
-
-          nil ->
-            connect(conn, handler, config, opts, &upgrade(conn, handler, &1, opts))
+          :resume -> upgrade(conn, Pipe, {:resume, endpoint, opts}, opts)
+          resumable -> connect(conn, endpoint, handler, opts, resumable == :new)
         end
     end
   end
 
   def call(conn, _), do: send_resp(conn, 400, "")
+
+  defp connect(conn, endpoint, handler, opts, resumable_client?) do
+    keys = Keyword.get(opts, :connect_info, [])
+
+    connect_info =
+      Transport.connect_info(conn, endpoint, keys, Keyword.take(opts, @connect_info_opts))
+
+    config = %{
+      endpoint: endpoint,
+      transport: :websocket,
+      options: opts,
+      params: Map.drop(conn.params, @resume_params),
+      connect_info: connect_info
+    }
+
+    case handler.connect(config) do
+      {:ok, arg} ->
+        if resumable_client? and resumable?(opts[:resumable], config) do
+          start_session(conn, endpoint, handler, arg, opts)
+        else
+          upgrade(conn, handler, arg, opts)
+        end
+
+      :error ->
+        send_resp(conn, 403, "")
+
+      {:error, reason} ->
+        {m, f, args} = opts[:error_handler]
+        apply(m, f, [conn, reason | args])
+    end
+  end
 
   # Resumable clients ask for a session that outlives the WebSocket. Only clients
   # with the V2 serializer can resume, as the session talks to them with V2 messages.
@@ -115,7 +121,7 @@ defmodule Phoenix.Transports.WebSocket do
   defp resumable(_params, _opts), do: nil
 
   # Whether a new connection gets a session. Clients that resume don't get here, as
-  # they have the token of a session we started, which the socket checks with resume/3.
+  # they have the token of a session we started.
   defp resumable?(true, _config), do: true
 
   defp resumable?({module, function, args}, config) do
@@ -143,20 +149,6 @@ defmodule Phoenix.Transports.WebSocket do
 
       {:error, _} ->
         send_resp(conn, 500, "")
-    end
-  end
-
-  defp connect(conn, handler, config, opts, upgrade) do
-    case handler.connect(config) do
-      {:ok, arg} ->
-        upgrade.(arg)
-
-      :error ->
-        send_resp(conn, 403, "")
-
-      {:error, reason} ->
-        {m, f, args} = opts[:error_handler]
-        apply(m, f, [conn, reason | args])
     end
   end
 
