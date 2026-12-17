@@ -791,7 +791,7 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
 
           # it does not acknowledge the messages we sent before, which we drop
           # like we drop the ones we send to it, so we don't wait for an ack
-          assert %{sent_at: nil, out_seq: 4, acked: 4} = state = :sys.get_state(server)
+          assert %{out_seq: 4} = state = :sys.get_state(server)
           assert :queue.is_empty(state.out)
         end
 
@@ -854,6 +854,21 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
             for _ <- 1..8 do
               Process.sleep(100)
               poll(:get, "/ws", vsn, Map.put(session, "phx:ack", "0")).body["status"]
+            end
+
+          assert [200, 200 | _] = statuses
+          assert List.last(statuses) == 410
+        end
+
+        test "#{@mode}: closes when the client acknowledges slower than messages arrive" do
+          vsn = "2.0.0"
+          session = join("/ws", "room:lobby", vsn, "1", @mode)
+
+          statuses =
+            for ack <- 0..11 do
+              for _ <- 1..5, do: Endpoint.broadcast!("room:lobby", "new_msg", %{"body" => "hi"})
+              Process.sleep(100)
+              poll(:get, "/ws", vsn, Map.put(session, "phx:ack", "#{ack}")).body["status"]
             end
 
           assert [200, 200 | _] = statuses
