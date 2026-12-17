@@ -199,47 +199,24 @@ defmodule Phoenix.Transports.LongPoll do
     end
   end
 
-  # Clients resume the session with the polls after a failed request, so the
-  # socket can check the connection again. The client waits for the answer to
-  # this poll before it reports that it recovered, so we answer it without
-  # waiting for messages.
-  defp check_resume(
-         %{params: %{"phx:resume" => _}} = conn,
-         server_ref,
-         priv_topic,
-         endpoint,
-         opts
-       ) do
-    keys = Keyword.get(opts, :connect_info, [])
-    conn = maybe_auth_token_from_header(conn, opts[:auth_token])
-
-    connect_info =
-      Transport.connect_info(conn, endpoint, keys, Keyword.take(opts, @connect_info_opts))
-
-    info = %{
-      endpoint: endpoint,
-      transport: :longpoll,
-      options: opts,
-      params: Map.drop(conn.params, @transport_params),
-      connect_info: connect_info
-    }
-
+  # Clients resume the session with the polls after a failed request. The client
+  # waits for the answer to this poll before it reports that it recovered, so we
+  # answer it without waiting for messages.
+  defp check_resume(%{params: %{"phx:resume" => _}}, server_ref, priv_topic, endpoint, opts) do
     ref = make_ref()
 
     broadcast_from!(
       endpoint,
       server_ref,
-      {:resume, client_ref(server_ref), ref, info, priv_topic}
+      {:resume, client_ref(server_ref), ref, :longpoll, priv_topic}
     )
 
     receive do
       {:resumed, ^ref} -> {:ok, false}
       {:rejected, ^ref} -> {:error, :rejected}
     after
-      # The session handles the resume before the flush we send next, as both come from
-      # this process. If it is slow to answer, for example because resume/3 queries the
-      # database, we poll anyway: a session that rejects the resume stops before it sends
-      # us messages, so the poll expires and the next request gets 410.
+      # The session is busy. It handles the resume before the flush we send next,
+      # as both come from this process, so we can poll anyway.
       opts[:pubsub_timeout_ms] -> {:ok, false}
     end
   end

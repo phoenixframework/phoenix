@@ -37,9 +37,11 @@ defmodule Phoenix.Transports.Session do
   # topic it subscribed to otherwise. Pipes talk to the session directly, so they
   # must run on a node we are connected to.
   #
-  # A session serves the transport that started it. Long-poll requests only prove
-  # that the client has the session token, so we reject them for a session that a
-  # WebSocket started.
+  # A session serves the transport that started it, so we reject long-poll requests
+  # for a session that a WebSocket started.
+  #
+  # The token of the session is all a client needs to resume it. The socket does not
+  # check the new connection, as if the previous one had not failed.
 
   use GenServer, restart: :temporary
   alias Phoenix.PubSub
@@ -164,8 +166,8 @@ defmodule Phoenix.Transports.Session do
 
   ## Long polling a session of another transport
   #
-  # Long-poll requests only prove that the client has the session token, so the
-  # socket did not check them. We keep running for our client.
+  # A session continues with the transport that started it, so we reject the
+  # requests and keep running for our client.
 
   def handle_info({:dispatch, client_ref, _body, ref, _seq}, %{transport: transport} = state)
       when transport != :longpoll do
@@ -213,32 +215,14 @@ defmodule Phoenix.Transports.Session do
   end
 
   # A session continues with the transport that started it.
-  def handle_info({:resume, client_ref, ref, %{transport: transport}, _priv_topic}, state)
+  def handle_info({:resume, client_ref, ref, transport, _priv_topic}, state)
       when transport != state.transport do
     reject(state, client_ref, ref)
   end
 
-  # A client that resumes the session after a failed request or connection
-  # tells us about its new connection, so the socket can check it.
-  def handle_info({:resume, client_ref, ref, info, _priv_topic}, state) do
-    %{handler: {handler, handler_state}} = state
-
-    result =
-      if function_exported?(handler, :handle_resume, 2) do
-        handler.handle_resume(info, handler_state)
-      else
-        {:ok, handler_state}
-      end
-
-    case result do
-      {:ok, handler_state} ->
-        send_client(state, client_ref, {:resumed, ref})
-        {:noreply, %{state | handler: {handler, handler_state}}}
-
-      {:error, _reason} ->
-        send_client(state, client_ref, {:rejected, ref})
-        {:stop, {:shutdown, :resume_rejected}, state}
-    end
+  def handle_info({:resume, client_ref, ref, _transport, _priv_topic}, state) do
+    send_client(state, client_ref, {:resumed, ref})
+    {:noreply, state}
   end
 
   ## Pipes

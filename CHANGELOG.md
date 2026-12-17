@@ -28,12 +28,6 @@
     When the WebSocket fails or the heartbeat times out, the socket resumes its
     session over a new WebSocket, and both sides send the messages the other side
     missed. `:resumable` can also be an MFA that decides for each connection.
-  * [Phoenix.Socket] Add the optional `c:Phoenix.Socket.resume/3` callback to check
-    a client that resumes its socket over a new WebSocket or with the poll after a
-    failed long-poll request, for example to verify that the user is still logged
-    in. Returning `:error` stops the socket, so the client connects again. Custom
-    transports can implement the new optional
-    `c:Phoenix.Socket.Transport.handle_resume/2` callback
   * The longpoll session token is now sent in a `x-phoenix-longpoll-token`
     header instead of the query string. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy

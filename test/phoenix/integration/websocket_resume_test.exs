@@ -65,13 +65,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
       {:ok, assign(socket, :user_id, params["user_id"])}
     end
 
-    def resume(%{"reject_resume" => "true"}, _socket, _connect_info), do: :error
-
-    def resume(params, socket, _connect_info) do
-      send(Process.whereis(:resume_test), {:resume, params})
-      {:ok, socket}
-    end
-
     def id(socket) do
       if id = socket.assigns.user_id, do: "user_sockets:#{id}"
     end
@@ -248,8 +241,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         send(channel, {:push, "missed", %{n: 2}})
 
         client = resume(token, 2)
-        assert_receive {:resume, %{"vsn" => "2.0.0"} = params}
-        refute Map.has_key?(params, "phx:resume")
         assert_receive %Message{event: "phx_resumed", payload: %{"seq" => 1}}
         assert_receive %Message{event: "missed", payload: %{"n" => 1}}
         assert_receive %Message{event: "missed", payload: %{"n" => 2}}
@@ -315,18 +306,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         echo(client, %{"n" => 2})
         assert_receive %Message{event: "echo", payload: %{"n" => 2}}
         refute_received %Message{event: "echo", payload: %{"n" => 1}}
-      end
-
-      test "stops the session when it rejects the resume" do
-        {client, token} = new_session()
-        channel = join(client, "room:a")
-        ref = Process.monitor(channel)
-        drop(client)
-
-        resume(token, 2, %{"reject_resume" => "true"})
-        assert_receive %Message{event: "phx_gone", payload: payload}
-        refute Map.has_key?(payload, "code")
-        assert_receive {:DOWN, ^ref, _, _, _}
       end
 
       test "tells the client when it cannot resume the session" do
@@ -455,7 +434,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         # with the token alone, and when it resumes, as the session belongs to a WebSocket
         assert poll(:get, token, %{"phx:ack" => "2"})["status"] == 410
         assert poll(:get, token, %{"phx:ack" => "2", "phx:resume" => "1"})["status"] == 410
-        refute_received {:resume, _}
 
         # the session keeps the messages for its client
         resume(token, 2)
@@ -471,7 +449,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         frame = ~s(["11","9","room:a","echo",{"from":"poll"}])
         assert poll(:post, token, %{"phx:seq" => "2"}, frame)["status"] == 410
         assert poll(:post, token, %{}, frame)["status"] == 410
-        refute_received {:resume, _}
 
         # the session keeps running for the WebSocket and did not count the requests
         echo(client, %{"from" => "ws"})
@@ -503,7 +480,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
 
         resume(token, 0)
         assert_receive %Message{event: "phx_gone"}
-        refute_received {:resume, _}
 
         # the session keeps running for its client
         assert poll(:get, token, %{"phx:ack" => "0"}, nil)["status"] == 204
@@ -517,7 +493,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
 
         _other = resume(forged, 0)
         assert_receive %Message{event: "phx_gone"}
-        refute_received {:resume, _}
 
         # the session keeps its client
         echo(client, %{"still" => "here"})
@@ -531,7 +506,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
 
         resume(forged, 0)
         assert_receive %Message{event: "phx_gone"}
-        refute_received {:resume, _}
       end
 
       test "does not start a session for clients that don't resume" do
@@ -563,16 +537,11 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         end
       end
 
-      test "preserves application params when a WebSocket connects and resumes" do
+      test "preserves application params when a resumable WebSocket connects" do
         params = %{"resumable" => "1", "resume" => "1", "ack" => "2", "seq" => "3"}
         expected = Map.put(params, "vsn", "2.0.0")
-        {client, token} = new_session(params)
+        new_session(params)
         assert_received {:connect, ^expected}
-        drop(client)
-
-        resume(token, 0, params)
-        assert_receive {:resume, ^expected}
-        assert_receive %Message{event: "phx_resumed", payload: %{"seq" => 0, "last" => 0}}
       end
 
       test "preserves application params and removes protocol params for long polling" do
@@ -583,10 +552,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         body = poll(:get, nil, query)
         assert body["status"] == 410
         assert_received {:connect, ^expected}
-
-        body = poll(:get, body["token"], query)
-        assert body["status"] == 204
-        assert_received {:resume, ^expected}
       end
 
       test "starts a session when the :resumable function allows the connection" do
@@ -623,7 +588,6 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         # the function denies connections without a user
         resume(token, 2, %{}, "/ws/users")
         assert_receive %Message{event: "phx_resumed"}
-        assert_received {:resume, _params}
         refute_received {:resumable?, _transport_info, _arg}
         assert Process.whereis(:"room:a") == channel
       end

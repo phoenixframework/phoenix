@@ -525,7 +525,7 @@ export default class Socket {
     transport.binaryType = this.binaryType
     transport.timeout = this.longpollerTimeout
     transport.resumeAfterMs = this.resumeAfterMs
-    // a transport that keeps its session sends the current credentials when it resumes
+    // a transport that resumes over a new WebSocket connects to the current URL
     transport.connectionInfo = () => this.connectionInfo()
     this.connection = new Connection(this, transport)
     // connect can replace an ended connection that is still open while its buffer drains, but the

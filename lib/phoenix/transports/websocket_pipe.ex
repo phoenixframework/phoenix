@@ -47,10 +47,10 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
     end
   end
 
-  def init({:resume, endpoint, opts, info}) do
+  def init({:resume, endpoint, opts}) do
     # the client must send the resume message right after connecting
     timer = Process.send_after(self(), :resume_timeout, Keyword.fetch!(opts, :window_ms))
-    {:ok, %{new_state(opts) | resume: {endpoint, info, timer}}}
+    {:ok, %{new_state(opts) | resume: {endpoint, timer}}}
   end
 
   defp new_state(opts) do
@@ -77,7 +77,7 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
     end
   end
 
-  def handle_in(_frame, %{resume: {_, _, _}} = state) do
+  def handle_in(_frame, %{resume: {_, _}} = state) do
     # the client must resume the session before sending messages
     gone(state, nil)
   end
@@ -103,12 +103,12 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
 
   defp handle_control("phx_resume", %{"token" => token, "ack" => ack}, %{resume: resume} = state)
        when is_binary(token) and is_integer(ack) and resume != nil do
-    {endpoint, info, timer} = resume
+    {endpoint, timer} = resume
     Process.cancel_timer(timer)
     state = %{state | resume: nil}
 
     with {:ok, session, priv_topic} <- verify_token(endpoint, token, state.opts),
-         :ok <- check_resume(session, priv_topic, info, state.opts),
+         :ok <- check_resume(session, priv_topic, state.opts),
          {:ok, state, last} <- attach(state, session, priv_topic, ack) do
       {:push, [control("phx_resumed", %{seq: state.in_seq, last: last})], state}
     else
@@ -176,7 +176,7 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
     {:stop, :normal, state}
   end
 
-  def handle_info(:resume_timeout, %{resume: {_, _, _}} = state) do
+  def handle_info(:resume_timeout, %{resume: {_, _}} = state) do
     {:stop, :normal, @close_codes.policy_violation, state}
   end
 
@@ -223,9 +223,9 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
     end
   end
 
-  defp check_resume(session, priv_topic, info, opts) do
+  defp check_resume(session, priv_topic, opts) do
     ref = Process.monitor(session)
-    send(session, {:resume, self(), ref, info, priv_topic})
+    send(session, {:resume, self(), ref, :websocket, priv_topic})
 
     receive do
       {:resumed, ^ref} ->
