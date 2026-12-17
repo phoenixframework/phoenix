@@ -29,7 +29,7 @@ let isHeartbeat = (data, pattern) => typeof(data) === "string" && pattern.test(d
  * connection fails, without rejoining channels.
  *
  * The server keeps the socket and its channels for a while after the WebSocket
- * failed, see the `:resumable` option of `Phoenix.Endpoint.socket/3`. Both sides
+ * failed, see the `resumable?/1` callback of `Phoenix.Socket`. Both sides
  * number their messages and keep them until the other side confirmed them, so
  * they send the missed ones again after resuming.
  *
