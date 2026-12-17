@@ -82,28 +82,34 @@ defmodule Phoenix.Controller.Pipeline do
         init_mode: Phoenix.plug_init_mode()
       )
 
-    fallback_ast =
-      env.module
-      |> Module.get_attribute(:phoenix_fallback)
-      |> build_fallback()
+    fallback = Module.get_attribute(env.module, :phoenix_fallback)
+
+    fallback_def =
+      case fallback do
+        {:function, plug} ->
+          quote do
+            @doc false
+            def __phoenix_fallback__(conn, val) do
+              unquote(plug)(conn, val)
+            end
+          end
+
+        _ ->
+          nil
+      end
 
     quote do
+      unquote(fallback_def)
+
       defoverridable action: 2
 
-      def action(var!(conn_before), opts) do
-        try do
-          var!(conn_after) = super(var!(conn_before), opts)
-          unquote(fallback_ast)
-        catch
-          :error, reason ->
-            Phoenix.Controller.Pipeline.__catch__(
-              var!(conn_before),
-              reason,
-              __MODULE__,
-              var!(conn_before).private.phoenix_action,
-              __STACKTRACE__
-            )
-        end
+      def action(conn, opts) do
+        Phoenix.Controller.Pipeline.__action__(
+          conn,
+          __MODULE__,
+          unquote(fallback),
+          fn -> super(conn, opts) end
+        )
       end
 
       defp phoenix_controller_pipeline(unquote(conn), var!(action)) do
@@ -118,41 +124,55 @@ defmodule Phoenix.Controller.Pipeline do
     end
   end
 
-  defp build_fallback(:unregistered) do
-    quote do: var!(conn_after)
-  end
-
-  defp build_fallback({:module, plug}) do
-    quote bind_quoted: binding() do
-      case var!(conn_after) do
-        %Plug.Conn{} = conn_after -> conn_after
-        val -> plug.call(var!(conn_before), plug.init(val))
-      end
-    end
-  end
-
-  defp build_fallback({:function, plug}) do
-    quote do
-      case var!(conn_after) do
-        %Plug.Conn{} = conn_after -> conn_after
-        val -> unquote(plug)(var!(conn_before), val)
-      end
-    end
-  end
-
   @doc false
-  def __catch__(
-        %Plug.Conn{},
-        :function_clause,
-        controller,
-        action,
-        [{controller, action, [%Plug.Conn{} | _] = action_args, _loc} | _] = stack
-      ) do
+  def __action__(conn_before, controller, fallback, fun) do
+    try do
+      case fun.() do
+        %Plug.Conn{} = conn_after -> conn_after
+        val -> apply_fallback(val, conn_before, controller, fallback)
+      end
+    else
+      %Plug.Conn{} = conn ->
+        conn
+
+      other ->
+        raise "expected action/2 to return a Plug.Conn, " <>
+                "all plugs must receive a connection (conn) and return a connection, " <>
+                "got: #{inspect(other)}"
+    catch
+      :error, reason ->
+        handle_caught(
+          conn_before,
+          reason,
+          controller,
+          conn_before.private.phoenix_action,
+          __STACKTRACE__
+        )
+    end
+  end
+
+  defp apply_fallback(val, _conn_before, _controller, :unregistered), do: val
+
+  defp apply_fallback(val, conn_before, _controller, {:module, plug}) do
+    plug.call(conn_before, plug.init(val))
+  end
+
+  defp apply_fallback(val, conn_before, controller, {:function, _plug}) do
+    controller.__phoenix_fallback__(conn_before, val)
+  end
+
+  defp handle_caught(
+         %Plug.Conn{},
+         :function_clause,
+         controller,
+         action,
+         [{controller, action, [%Plug.Conn{} | _] = action_args, _loc} | _] = stack
+       ) do
     args = [module: controller, function: action, arity: length(action_args), args: action_args]
     reraise Phoenix.ActionClauseError, args, stack
   end
 
-  def __catch__(%Plug.Conn{} = conn, reason, _controller, _action, stack) do
+  defp handle_caught(%Plug.Conn{} = conn, reason, _controller, _action, stack) do
     Plug.Conn.WrapperError.reraise(conn, :error, reason, stack)
   end
 
