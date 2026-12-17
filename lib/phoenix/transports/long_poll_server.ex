@@ -24,17 +24,14 @@ defmodule Phoenix.Transports.LongPoll.Server do
         {:ok, handler_state} = handler.init(handler_state)
 
         state = %{
-          # The messages the client did not acknowledge yet, as {seq, payload}.
-          # We number them starting at 1 and send all of them with each poll,
-          # together with the number of the last one, until the client acknowledges
-          # them, as the response of a poll can get lost.
+          # The messages the client did not acknowledge yet, as
+          # {seq, queued_at, payload}. We number them starting at 1 and send all of
+          # them with each poll, together with the number of the last one, until the
+          # client acknowledges them, as the response of a poll can get lost.
           out: :queue.new(),
-          # the number of the last message we numbered, sent and the client acknowledged
+          # the number of the last message we numbered and sent
           out_seq: 0,
           sent: 0,
-          acked: 0,
-          # when we sent the oldest message the client did not acknowledge yet
-          sent_at: nil,
           # the number of the last message we received, to drop the ones the client resends
           in_seq: 0,
           handler: {handler, handler_state},
@@ -210,46 +207,44 @@ defmodule Phoenix.Transports.LongPoll.Server do
   end
 
   defp buffer_reply(state, reply) do
-    # A client that does not acknowledge must not be able to
-    # grow the buffer indefinitely, so we close when it did not acknowledge
-    # the messages we sent within the window.
+    # A client that acknowledges slower than messages arrive must not be able to
+    # grow the buffer indefinitely, so we close when the oldest message has been
+    # in the queue for longer than the window.
     if unacknowledged?(state) do
       {:stop, {:shutdown, :unacknowledged}, state}
     else
       notify_client_now_available(state)
       seq = state.out_seq + 1
-      {:noreply, %{state | out: :queue.in({seq, reply}, state.out), out_seq: seq}}
+      {:noreply, %{state | out: :queue.in({seq, now_ms(), reply}, state.out), out_seq: seq}}
     end
   end
 
   defp payloads(state) do
-    for {_seq, payload} <- :queue.to_list(state.out), do: payload
+    for {_seq, _queued_at, payload} <- :queue.to_list(state.out), do: payload
   end
 
   # Drops the messages up to the acknowledged one. A late poll can acknowledge
-  # an older message, and a client cannot acknowledge messages we did not send.
-  defp acknowledge(state, ack) when ack > state.acked do
-    ack = min(ack, state.sent)
-    # while the client makes progress, the rest of the messages get a new window
-    sent_at = if ack < state.sent, do: now_ms()
-    %{state | out: drop_until(state.out, ack), acked: ack, sent_at: sent_at}
+  # an older message, which drops nothing, and a client cannot acknowledge
+  # messages we did not send.
+  defp acknowledge(state, ack) do
+    %{state | out: drop_until(state.out, min(ack, state.sent))}
   end
-
-  defp acknowledge(state, _ack), do: state
 
   defp drop_until(queue, ack) do
     case :queue.peek(queue) do
-      {:value, {seq, _payload}} when seq <= ack -> drop_until(:queue.drop(queue), ack)
+      {:value, {seq, _queued_at, _payload}} when seq <= ack -> drop_until(:queue.drop(queue), ack)
       _ -> queue
     end
   end
 
-  defp sent(state) do
-    %{state | sent: state.out_seq, sent_at: state.sent_at || now_ms()}
-  end
+  defp sent(state), do: %{state | sent: state.out_seq}
 
-  defp unacknowledged?(%{sent_at: nil}), do: false
-  defp unacknowledged?(state), do: now_ms() - state.sent_at > state.window_ms
+  defp unacknowledged?(state) do
+    case :queue.peek(state.out) do
+      {:value, {_seq, queued_at, _payload}} -> now_ms() - queued_at > state.window_ms
+      :empty -> false
+    end
+  end
 
   defp notify_client_now_available(state) do
     case state.client_ref do
