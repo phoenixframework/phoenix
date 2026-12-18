@@ -236,6 +236,14 @@ defmodule Phoenix.Socket do
 
   See `Phoenix.Token` documentation for examples in
   performing token verification on connect.
+
+  ## Resumed sockets
+
+  Long polling, and WebSockets with the `:resumable` option of
+  `Phoenix.Endpoint.socket/3`, keep the socket and its channels when a request or
+  connection fails, and the client resumes them. This callback does not run again,
+  so the socket keeps its assigns and ignores new params, as if the connection had
+  not failed. To revoke the access of a client, disconnect its socket, see `c:id/1`.
   """
   @callback connect(params :: map, Socket.t(), connect_info :: map) ::
               {:ok, Socket.t()} | {:error, term} | :error
