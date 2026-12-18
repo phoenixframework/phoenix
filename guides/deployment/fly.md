@@ -47,13 +47,11 @@ New accounts start on the [Free plan](https://docs.fly.io/about/free-plan/). See
 
 ## Deploy the app to Fly.io
 
-To tell Fly about your application, run `fly launch` in the directory with your source code. This creates and configures a Fly.io app, with a [Managed Postgres](https://docs.fly.io/postgres/) database.
+To tell Fly about your application, run `fly launch` in the directory with your source code. This creates and configures a Fly.io app.
 
 ```console
-$ fly launch --db=mpg
+$ fly launch
 ```
-
-The `--db=mpg` flag is for apps that use Phoenix's default Postgres adapter. If your app doesn't use a database, run `fly launch --no-db` instead.
 
 This scans your source, detects the Phoenix project, and runs `mix phx.gen.release --docker` for you! This creates a Dockerfile for you.
 
@@ -62,7 +60,7 @@ The `fly launch` command walks you through a few questions.
 - You can name the app or have it generate a random name for you.
 - Choose an organization (defaults to `personal`). Organizations are a way of sharing applications and resources between Fly.io users.
 - Choose a region to deploy to. Defaults to the nearest Fly.io region. You can check out the [complete list of regions here](https://fly.io/docs/reference/regions/).
-- Creates a Managed Postgres cluster and sets `DATABASE_URL` on your app. On the Free plan this is the $4 Developer plan, and you can have one cluster. On other plans it picks Basic, and shows the plan and its price before creating it.
+- Sets up a Postgres DB for you.
 - Builds the Dockerfile.
 - Deploys your application!
 
