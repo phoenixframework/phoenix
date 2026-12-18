@@ -43,7 +43,7 @@ Or sign in.
 $ fly auth login
 ```
 
-New accounts start on the [Free plan](https://docs.fly.io/about/free-plan/). Without a credit card you get a one-time $1 credit that lasts 7 days, and Machines stop after 5 minutes of runtime. Adding a card gives you $5 of usage every month, which covers a $4 Developer Managed Postgres cluster. See the [pricing](https://docs.fly.io/about/pricing/) page for more details.
+New accounts start on the [Free plan](https://docs.fly.io/about/free-plan/). See the [pricing](https://docs.fly.io/about/pricing/) page for more details.
 
 ## Deploy the app to Fly.io
 
