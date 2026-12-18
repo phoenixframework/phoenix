@@ -37,8 +37,9 @@ defmodule Phoenix.Transports.Session do
   # topic it subscribed to otherwise. Pipes talk to the session directly, so they
   # must run on a node we are connected to.
   #
-  # A session serves the transport that started it, so we reject long-poll requests
-  # for a session that a WebSocket started.
+  # The session knows the transport the client uses. A client that used another
+  # transport must first resume the session, for example with a "phx:resume" poll.
+  # Until then, we reject its polls and POSTs.
   #
   # The token of the session is all a client needs to resume it. The socket does not
   # check the new connection, as if the previous one had not failed.
@@ -136,7 +137,7 @@ defmodule Phoenix.Transports.Session do
   defp init_state(endpoint, handler, handler_state, transport, options, priv_topic) do
     state = %{
       handler: {handler, handler_state},
-      # the transport that started the session
+      # the transport the client connected or resumed with last
       transport: transport,
       # the messages the client did not acknowledge yet,
       # as {seq, queued_at, opcode, payload}
@@ -148,7 +149,9 @@ defmodule Phoenix.Transports.Session do
       last_client_poll: now_ms(),
       # the number of the last message we received
       in_seq: 0,
-      window_ms: trunc(Keyword.fetch!(options, :window_ms) * 1.5),
+      # how long we wait for the client, which depends on its transport
+      window_ms: window_ms(Keyword.fetch!(options, :window_ms)),
+      shutdown_timer: nil,
       pubsub_server: endpoint.config(:pubsub_server),
       priv_topic: priv_topic,
       # how we reach the client: nil, a connection that receives our messages as we send
@@ -160,14 +163,13 @@ defmodule Phoenix.Transports.Session do
     }
 
     :ok = PubSub.subscribe(state.pubsub_server, priv_topic)
-    schedule_inactive_shutdown(state.window_ms)
-    state
+    schedule_inactive_shutdown(state)
   end
 
-  ## Long polling a session of another transport
+  ## Long polling without resuming
   #
-  # A session continues with the transport that started it, so we reject the
-  # requests and keep running for our client.
+  # The client uses another transport and did not resume the session to long poll,
+  # so we reject these requests and keep running for our client.
 
   def handle_info({:dispatch, client_ref, _body, ref, _seq}, %{transport: transport} = state)
       when transport != :longpoll do
@@ -214,21 +216,30 @@ defmodule Phoenix.Transports.Session do
     reject(state, client_ref, ref)
   end
 
-  # A session continues with the transport that started it.
-  def handle_info({:resume, client_ref, ref, transport, _priv_topic}, state)
-      when transport != state.transport do
-    reject(state, client_ref, ref)
-  end
-
-  def handle_info({:resume, client_ref, ref, _transport, _priv_topic}, state) do
+  # A client resumes the session after a failed request or connection,
+  # and can continue with another transport.
+  def handle_info({:resume, client_ref, ref, {transport, window_ms}, _priv_topic}, state) do
     send_client(state, client_ref, {:resumed, ref})
+    # the client gave up on the WebSocket we have, for example to long poll instead
+    state = %{detach(state) | transport: transport}
+    # The client continues with the window of its transport. Long polling holds
+    # a poll for the window of its options, which must not look like inactivity.
+    window_ms = window_ms(window_ms)
+
+    state =
+      if window_ms == state.window_ms do
+        state
+      else
+        schedule_inactive_shutdown(%{state | window_ms: window_ms})
+      end
+
     {:noreply, state}
   end
 
   ## Pipes
 
   # A connection that receives our messages as we send them, such as a WebSocket.
-  # It replaces the previous one, which the client gave up on.
+  # It replaces the previous one, which the client gave up on, or a waiting poll.
   def handle_info({:pipe_attach, pipe, ref, ack, _priv_topic}, state) do
     state = detach(state)
     send(pipe, {:attached, ref, state.in_seq, state.out_seq})
@@ -302,7 +313,8 @@ defmodule Phoenix.Transports.Session do
   # The client acknowledges the last message it received with each poll, so we send
   # the messages after it until it did, as the response of a poll can get lost.
   def handle_info({:flush, client_ref, ref, ack}, state) do
-    state = acknowledge(%{state | last_client_poll: now_ms()}, ack)
+    # A pipe can still attach after the client resumed with long polling instead.
+    state = detach(acknowledge(%{state | last_client_poll: now_ms()}, ack))
 
     if :queue.is_empty(state.out) do
       {:noreply, %{state | client: {:poll, client_ref, ref}}}
@@ -320,7 +332,7 @@ defmodule Phoenix.Transports.Session do
     {:noreply, state}
   end
 
-  def handle_info(:shutdown_if_inactive, state) do
+  def handle_info({:timeout, ref, :shutdown_if_inactive}, %{shutdown_timer: ref} = state) do
     cond do
       inactive?(state) ->
         {:stop, {:shutdown, :inactive}, state}
@@ -329,10 +341,12 @@ defmodule Phoenix.Transports.Session do
         {:stop, {:shutdown, :unacknowledged}, state}
 
       true ->
-        schedule_inactive_shutdown(state.window_ms)
-        {:noreply, state}
+        {:noreply, schedule_inactive_shutdown(state)}
     end
   end
+
+  # A canceled timer may already have delivered its message.
+  def handle_info({:timeout, _ref, :shutdown_if_inactive}, state), do: {:noreply, state}
 
   def handle_info(message, state) do
     %{handler: {handler, handler_state}} = state
@@ -548,7 +562,11 @@ defmodule Phoenix.Transports.Session do
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  defp schedule_inactive_shutdown(window_ms) do
-    Process.send_after(self(), :shutdown_if_inactive, window_ms)
+  defp window_ms(window_ms), do: trunc(window_ms * 1.5)
+
+  defp schedule_inactive_shutdown(state) do
+    if state.shutdown_timer, do: Process.cancel_timer(state.shutdown_timer)
+    ref = :erlang.start_timer(state.window_ms, self(), :shutdown_if_inactive)
+    %{state | shutdown_timer: ref}
   end
 end

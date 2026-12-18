@@ -1124,7 +1124,10 @@ defmodule Phoenix.Endpoint do
       `:window_ms` times 1.5 after the WebSocket failed. A resumed socket does not invoke
       `c:Phoenix.Socket.connect/3` again, so it ignores the params and `:connect_info`
       of the new connection. To revoke the access of a client, disconnect its socket,
-      see `c:Phoenix.Socket.id/1`.
+      see `c:Phoenix.Socket.id/1`. When the socket also enables `:longpoll`, clients
+      with the `longPollFallbackMs` option continue the socket with long polling
+      when they cannot resume it over a WebSocket in time. This requires the same
+      `:crypto` options for both transports.
 
       To decide for each connection, pass a function as MFA tuple instead of `true`.
       It runs after `c:Phoenix.Socket.connect/3` accepted a new connection and must
@@ -1153,6 +1156,7 @@ defmodule Phoenix.Endpoint do
       the socket in milliseconds (ms), times 1.5. The client must also acknowledge
       the messages it received within this time, which `phoenix.js` does once per
       second, so the window must be well above one second. Defaults to `10_000`.
+      A socket that continues with long polling uses the `:window_ms` of `:longpoll`.
 
     * `:crypto` - with `:resumable`, options for verifying and signing the resume
       token, accepted by `Phoenix.Token`. By default tokens are valid for 2 weeks
