@@ -69,27 +69,15 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
       if id = socket.assigns.user_id, do: "user_sockets:#{id}"
     end
 
-    def resumable?(socket) do
-      send(Process.whereis(:resume_test), {:resumable?, socket})
+    # the :resumable function of "/ws/users", which only lets users resume
+    def resumable?(%{params: params} = transport_info, arg) do
+      send(Process.whereis(:resume_test), {:resumable?, transport_info, arg})
 
-      case socket.assigns.user_id do
-        "anonymous" -> false
+      case params["user_id"] do
         "invalid" -> :invalid
-        _ -> true
+        user_id -> is_binary(user_id)
       end
     end
-  end
-
-  # does not implement resumable?/1
-  defmodule PlainSocket do
-    use Phoenix.Socket
-
-    channel "room:*", RoomChannel
-
-    def connect(params, socket, connect_info),
-      do: UserSocket.connect(params, socket, connect_info)
-
-    def id(_socket), do: nil
   end
 
   defmodule PingSocket do
@@ -106,19 +94,21 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
     end
 
     def terminate(_reason, _state), do: :ok
-    def resumable_session?(_state), do: true
   end
 
   defmodule Endpoint do
     use Phoenix.Endpoint, otp_app: :phoenix
 
     socket "/ws", UserSocket,
-      websocket: [window_ms: 200],
+      websocket: [resumable: true, window_ms: 200],
       longpoll: [window_ms: 200, pubsub_timeout_ms: 200]
 
-    socket "/ws/ping", PingSocket, websocket: [window_ms: 200]
+    socket "/ws/ping", PingSocket, websocket: [resumable: true, window_ms: 200]
 
-    socket "/ws/plain", PlainSocket, websocket: true
+    socket "/ws/plain", UserSocket, websocket: true
+
+    socket "/ws/users", UserSocket,
+      websocket: [resumable: {UserSocket, :resumable?, [:arg]}, window_ms: 200]
   end
 
   setup %{adapter: adapter} do
@@ -564,62 +554,60 @@ defmodule Phoenix.Integration.WebSocketResumeTest do
         assert_received {:connect, ^expected}
       end
 
-      test "starts a session when resumable?/1 returns true" do
-        client = connect(%{"phx:resumable" => "1", "user_id" => "1"})
+      test "starts a session when the :resumable function allows the connection" do
+        client = connect(%{"phx:resumable" => "1", "user_id" => "1"}, "/ws/users")
         assert_receive %Message{event: "phx_session", payload: %{"token" => _}}
 
-        # the callback receives the connected socket
-        assert_received {:resumable?, socket}
-        assert %Phoenix.Socket{transport: :websocket, id: "user_sockets:1"} = socket
-        assert socket.assigns.user_id == "1"
+        # the function receives the same map as connect/1, followed by its arguments
+        assert_received {:connect, params}
+        assert_received {:resumable?, transport_info, :arg}
+        assert %{endpoint: Endpoint, transport: :websocket, connect_info: %{}} = transport_info
+        assert transport_info.params == params
+        refute Map.has_key?(params, "phx:resumable")
 
         join(client, "room:a")
       end
 
-      test "does not start a session when resumable?/1 returns false" do
-        client = connect(%{"phx:resumable" => "1", "user_id" => "anonymous"})
-        assert_received {:resumable?, _socket}
+      test "does not start a session when the :resumable function denies the connection" do
+        client = connect(%{"phx:resumable" => "1"}, "/ws/users")
+        assert_received {:connect, %{"vsn" => "2.0.0"}}
+        assert_received {:resumable?, _transport_info, :arg}
 
         # the client connects like it does to a socket that is not resumable
         join(client, "room:a")
         refute_received %Message{event: "phx_session"}
       end
 
-      test "does not invoke resumable?/1 when a client resumes" do
-        {client, token} = new_session()
-        assert_received {:resumable?, _socket}
+      test "does not invoke the :resumable function when a client resumes" do
+        client = connect(%{"phx:resumable" => "1", "user_id" => "1"}, "/ws/users")
+        assert_receive %Message{event: "phx_session", payload: %{"token" => token}}
+        assert_received {:resumable?, _transport_info, :arg}
         channel = join(client, "room:a")
         drop(client)
 
-        resume(token, 2)
+        # the function denies connections without a user
+        resume(token, 2, %{}, "/ws/users")
         assert_receive %Message{event: "phx_resumed"}
-        refute_received {:resumable?, _socket}
+        refute_received {:resumable?, _transport_info, _arg}
         assert Process.whereis(:"room:a") == channel
       end
 
-      test "does not invoke resumable?/1 for clients that don't resume and long polling" do
-        client = connect(%{})
-        join(client, "room:a")
-        assert poll(:get, nil, %{})["status"] == 410
-        refute_received {:resumable?, _socket}
-      end
-
-      test "does not invoke resumable?/1 when the socket rejects the connection" do
+      test "does not invoke the :resumable function when the socket rejects the connection" do
         params = %{"vsn" => "2.0.0", "phx:resumable" => "1", "reject_connect" => "true"}
-        url = "ws://127.0.0.1:#{@port}/ws/websocket?" <> URI.encode_query(params)
+        url = "ws://127.0.0.1:#{@port}/ws/users/websocket?" <> URI.encode_query(params)
 
         assert {:error, %Mint.WebSocket.UpgradeFailureError{status_code: 403}} =
                  WebsocketClient.connect(self(), url, V2.JSONSerializer)
 
-        refute_received {:resumable?, _socket}
+        refute_received {:resumable?, _transport_info, _arg}
       end
 
-      test "raises when resumable?/1 does not return a boolean" do
+      test "raises when the :resumable function does not return a boolean" do
         # we call the endpoint ourselves, as the server logs the error after it responded
         params = %{"vsn" => "2.0.0", "phx:resumable" => "1", "user_id" => "invalid"}
-        conn = Plug.Test.conn(:get, "/ws/websocket?" <> URI.encode_query(params))
+        conn = Plug.Test.conn(:get, "/ws/users/websocket?" <> URI.encode_query(params))
 
-        assert_raise ArgumentError, ~r/to return a boolean when asked whether/, fn ->
+        assert_raise ArgumentError, ~r/resumable\?\/2, given as :resumable, must return/, fn ->
           Endpoint.call(conn, [])
         end
       end

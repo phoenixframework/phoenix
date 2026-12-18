@@ -239,11 +239,11 @@ defmodule Phoenix.Socket do
 
   ## Resumed sockets
 
-  Long polling, and WebSockets of sockets that implement `c:resumable?/1`, keep the
-  socket and its channels when a request or connection fails, and the client resumes
-  them. This callback does not run again, so the socket keeps its assigns and ignores
-  new params, as if the connection had not failed. To revoke the access of a client,
-  disconnect its socket, see `c:id/1`.
+  Long polling, and WebSockets with the `:resumable` option of
+  `Phoenix.Endpoint.socket/3`, keep the socket and its channels when a request or
+  connection fails, and the client resumes them. This callback does not run again,
+  so the socket keeps its assigns and ignores new params, as if the connection had
+  not failed. To revoke the access of a client, disconnect its socket, see `c:id/1`.
   """
   @callback connect(params :: map, Socket.t(), connect_info :: map) ::
               {:ok, Socket.t()} | {:error, term} | :error
@@ -271,30 +271,7 @@ defmodule Phoenix.Socket do
   """
   @callback id(Socket.t()) :: String.t() | nil
 
-  @doc """
-  Decides whether a client can resume the socket over a new WebSocket.
-
-  When it returns `true`, the server keeps the socket and its channels for a while
-  after the WebSocket failed, and the client resumes them over a new one without
-  rejoining its channels. This keeps a process and the messages the client missed
-  for each disconnected client, so you may want to limit it to authenticated users:
-
-      def resumable?(socket), do: socket.assigns[:user_id] != nil
-
-  It receives the socket returned by `c:connect/3` and must return a boolean. It runs
-  once for each new WebSocket of a client that asks for it, with the `resumable: true`
-  option of the `phoenix.js` Socket, and not when the client resumes. When it returns
-  `false`, or is not implemented, the client uses a regular WebSocket.
-
-  Long polling does not invoke this callback, as its sockets are always resumable.
-
-  See the `:window_ms` and `:crypto` options of the
-  [websocket configuration](`Phoenix.Endpoint.socket/3#websocket-configuration`)
-  for how long the server keeps the socket and how it signs the resume token.
-  """
-  @callback resumable?(Socket.t()) :: boolean
-
-  @optional_callbacks connect: 2, connect: 3, resumable?: 1
+  @optional_callbacks connect: 2, connect: 3
 
   defmodule InvalidMessageError do
     @moduledoc """
@@ -483,19 +460,9 @@ defmodule Phoenix.Socket do
         |> defchannel(module, opts)
       end
 
-    # only sockets that implement resumable?/1 can be resumable
-    resumable_def =
-      if Module.defines?(env.module, {:resumable?, 1}, :def) do
-        quote do
-          @doc false
-          def resumable_session?({_state, socket}), do: resumable?(socket)
-        end
-      end
-
     quote do
       unquote(channel_defs)
       def __channel__(_topic), do: nil
-      unquote(resumable_def)
     end
   end
 

@@ -35,6 +35,7 @@ defmodule Phoenix.Transports.WebSocket do
       timeout: 60_000,
       transport_log: false,
       compress: false,
+      resumable: false,
       window_ms: 10_000,
       crypto: [max_age: 1_209_600]
     ]
@@ -65,7 +66,7 @@ defmodule Phoenix.Transports.WebSocket do
         conn
 
       %{params: params} = conn ->
-        case resumable(params, handler) do
+        case resumable(params, opts) do
           :resume -> upgrade(conn, Pipe, {:resume, endpoint, opts}, opts)
           resumable -> connect(conn, endpoint, handler, opts, resumable == :new)
         end
@@ -90,7 +91,7 @@ defmodule Phoenix.Transports.WebSocket do
 
     case handler.connect(config) do
       {:ok, arg} ->
-        if resumable_client? and resumable?(handler, arg) do
+        if resumable_client? and resumable?(opts[:resumable], config) do
           start_session(conn, endpoint, handler, arg, opts)
         else
           upgrade(conn, handler, arg, opts)
@@ -107,26 +108,36 @@ defmodule Phoenix.Transports.WebSocket do
 
   # Resumable clients ask for a session that outlives the WebSocket. Only clients
   # with the V2 serializer can resume, as the session talks to them with V2 messages.
-  defp resumable(%{"phx:resumable" => _, "vsn" => "2." <> _} = params, handler) do
-    if Code.ensure_loaded?(handler) and function_exported?(handler, :resumable_session?, 1) do
+  defp resumable(%{"phx:resumable" => _} = params, opts) do
+    # a function given as :resumable decides for each new connection, see resumable?/2
+    with resumable when resumable != false <- Keyword.get(opts, :resumable, false),
+         "2." <> _ <- params["vsn"] do
       if params["phx:resume"], do: :resume, else: :new
+    else
+      _ -> nil
     end
   end
 
-  defp resumable(_params, _handler), do: nil
+  defp resumable(_params, _opts), do: nil
 
   # Whether a new connection gets a session. Clients that resume don't get here, as
   # they have the token of a session we started.
-  defp resumable?(handler, handler_state) do
-    case handler.resumable_session?(handler_state) do
+  defp resumable?(true, _config), do: true
+
+  defp resumable?({module, function, args}, config) do
+    case apply(module, function, [config | args]) do
       resumable when is_boolean(resumable) ->
         resumable
 
       invalid ->
         raise ArgumentError,
-              "expected #{inspect(handler)} to return a boolean when asked whether " <>
-                "the socket is resumable, got: #{inspect(invalid)}"
+              "#{inspect(module)}.#{function}/#{length(args) + 1}, given as :resumable, " <>
+                "must return a boolean, got: #{inspect(invalid)}"
     end
+  end
+
+  defp resumable?(invalid, _config) do
+    raise ArgumentError, ":resumable expects a boolean or MFA tuple, got: #{inspect(invalid)}"
   end
 
   defp start_session(conn, endpoint, handler, arg, opts) do
