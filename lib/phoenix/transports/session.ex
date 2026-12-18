@@ -101,7 +101,7 @@ defmodule Phoenix.Transports.Session do
   end
 
   # A WebSocket connects the socket in its request process before it starts a session.
-  # It needs the conn to answer a failed connect, and the socket can decide
+  # It needs the conn to answer a failed connect, and the :resumable option can decide
   # against a session after connecting.
   def init({:connected, endpoint, handler, handler_state, transport, options, priv_topic}) do
     {:ok, handler_state} = handler.init(handler_state)
