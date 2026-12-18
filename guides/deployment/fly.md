@@ -43,15 +43,17 @@ Or sign in.
 $ fly auth login
 ```
 
-Fly has a [free tier](https://fly.io/docs/about/pricing/) for most applications. A credit card is required when setting up an account to help prevent abuse. See the [pricing](https://fly.io/docs/about/pricing/) page for more details.
+New accounts start on the [Free plan](https://docs.fly.io/about/free-plan/). Without a credit card you get a one-time $1 credit that lasts 7 days, and Machines stop after 5 minutes of runtime. Adding a card gives you $5 of usage every month, which covers a $4 Developer Managed Postgres cluster. See the [pricing](https://docs.fly.io/about/pricing/) page for more details.
 
 ## Deploy the app to Fly.io
 
-To tell Fly about your application, run `fly launch` in the directory with your source code. This creates and configures a Fly.io app.
+To tell Fly about your application, run `fly launch` in the directory with your source code. This creates and configures a Fly.io app, with a [Managed Postgres](https://docs.fly.io/postgres/) database.
 
 ```console
-$ fly launch
+$ fly launch --db=mpg
 ```
+
+The `--db=mpg` flag is for apps that use Phoenix's default Postgres adapter. If your app doesn't use a database, run `fly launch --no-db` instead.
 
 This scans your source, detects the Phoenix project, and runs `mix phx.gen.release --docker` for you! This creates a Dockerfile for you.
 
@@ -60,7 +62,7 @@ The `fly launch` command walks you through a few questions.
 - You can name the app or have it generate a random name for you.
 - Choose an organization (defaults to `personal`). Organizations are a way of sharing applications and resources between Fly.io users.
 - Choose a region to deploy to. Defaults to the nearest Fly.io region. You can check out the [complete list of regions here](https://fly.io/docs/reference/regions/).
-- Sets up a Postgres DB for you.
+- Creates a Managed Postgres cluster and sets `DATABASE_URL` on your app. On the Free plan this is the $4 Developer plan, and you can have one cluster. On other plans it picks Basic, and shows the plan and its price before creating it.
 - Builds the Dockerfile.
 - Deploys your application!
 
@@ -103,23 +105,23 @@ You can always check on the status of a deploy
 $ fly status
 ```
 
-Check your app logs
+Check your recent app logs
 
 ```console
-$ fly logs
+$ fly logs --no-tail
 ```
 
 If everything looks good, open your app on Fly
 
 ```console
-$ fly open
+$ fly apps open
 ```
 
 ## Clustering your application
 
 Elixir and the Erlang VM have the incredible ability to be clustered together and pass messages seamlessly between nodes. Phoenix comes with all of the knobs in place, you only need to set the appropriate environment variables before deploying.
 
-If you used `fly launch` to deploy your app, those environment variables are already in place, if not, open up `rel/env.ssh.eex` and add:
+If you used `fly launch` to deploy your app, those environment variables are already in place, if not, open up `rel/env.sh.eex` and add:
 
 ```sh
 export ERL_AFLAGS="-proto_dist inet6_tcp"
@@ -147,26 +149,19 @@ The last two are handled by your `config/runtime.exs`:
 
 Elixir supports getting a IEx shell into a running production node.
 
-There are a couple prerequisites, we first need to establish an [SSH Shell](https://fly.io/docs/flyctl/ssh/) to our machine on Fly.io.
-
-This step sets up a root certificate for your account and then issues a certificate.
-
-```console
-$ fly ssh issue --agent
-```
-
-With SSH configured, let's open a console.
+First we need an [SSH Shell](https://fly.io/docs/flyctl/ssh/) to our machine on Fly.io.
 
 ```console
 $ fly ssh console
-Connecting to my-app-1234.internal... complete
-/ #
+Connecting to fdaa:0:1da8:a7b:ac4:b204:7e29:2... complete
 ```
+
+If it says no Machine is started, your app has stopped while idle. Open it in the browser to start it again.
 
 If all has gone smoothly, then you have a shell into the machine! Now we just need to launch our remote IEx shell. The deployment Dockerfile was configured to pull our application into `/app`. So the command for an app named `my_app` looks like this:
 
 ```console
-$ app/bin/my_app remote
+$ /app/bin/my_app remote
 Erlang/OTP 23 [erts-11.2.1] [source] [64-bit] [smp:1:1] [ds:1:1:10] [async-threads:1]
 
 Interactive Elixir (1.11.2) - press Ctrl+C to exit (type h() ENTER for help)
@@ -182,37 +177,33 @@ There are two ways to run multiple instances.
 1. Scale our application to have multiple instances in one region.
 2. Add an instance to another region (multiple regions).
 
-Let's first start with a baseline of our single deployment.
+`fly launch` sets Machines to stop when idle and start again on incoming requests, and a stopped instance doesn't show up in `Node.list`. To keep every instance running, set this in the `[http_service]` section of `fly.toml` and deploy. Machines that never stop cost more, and without a credit card the Free plan still stops them after 5 minutes.
+
+```toml
+[http_service]
+  auto_stop_machines = 'off'
+```
+
+```console
+$ fly deploy
+```
+
+A Machine that was already stopped stays stopped after the deploy. If `fly status` shows one, start it with `fly machine start`.
+
+Let's first start with a baseline of our deployment.
 
 ```console
 $ fly status
 ...
-Instances
-ID       VERSION REGION DESIRED STATUS  HEALTH CHECKS      RESTARTS CREATED
-f9014bf7 26      sea    run     running 1 total, 1 passing 0        1h8m ago
+Machines
+ PROCESS │ ID             │ VERSION │ REGION │ STATE   │ ROLE │ CHECKS │ LAST UPDATED
+ app     │ 84e690b2d69198 │ 4       │ sjc    │ started │      │        │ 2026-12-18T01:28:08Z
+ app     │ 8edded2f04d428 │ 4       │ sjc    │ started │      │        │ 2026-12-18T01:28:23Z
 ```
 
 #### Scaling in a single region
 
-Let's scale up to 2 instances in our current region.
-
-```console
-$ fly scale count 2
-Count changed to 2
-```
-
-Checking the status, we can see what happened.
-
-```console
-$ fly status
-...
-Instances
-ID       VERSION REGION DESIRED STATUS  HEALTH CHECKS      RESTARTS CREATED
-eb4119d3 27      sea    run     running 1 total, 1 passing 0        39s ago
-f9014bf7 27      sea    run     running 1 total, 1 passing 0        1h13m ago
-```
-
-We now have two instances in the same region.
+`fly launch` already started two instances in our current region. To change that number, use `fly scale count`. The Free plan allows up to 3 Machines.
 
 Let's make sure they are clustered together. From an IEx shell, we can ask the node we're connected to, what other nodes it can see.
 
@@ -225,52 +216,28 @@ iex(my-app-1234@fdaa:0:1da8:a7b:ac2:f901:4bf7:2)1> Node.list
 [:"my-app-1234@fdaa:0:1da8:a7b:ac4:eb41:19d3:2"]
 ```
 
-The IEx prompt is included to help show the IP address of the node we are connected to. Then getting the `Node.list` returns the other node. Our two instances are connected and clustered!
+The IEx prompt is included to help show the IP address of the node we are connected to. Then getting the `Node.list` returns the other node. Our instances are connected and clustered!
 
 #### Scaling to multiple regions
 
 Fly makes it easy to deploy instances closer to your users. Through the magic of DNS, users are directed to the nearest region where your application is located. You can read more about [Fly.io regions here](https://fly.io/docs/reference/regions/).
 
-Starting back from our baseline of a single instance running in `sea` which is Seattle, Washington (US), let's add the region `ewr` which is Parsippany, NJ (US). This puts an instance on both coasts of the US.
+Starting from our baseline running in `sjc` which is San Jose, California (US), let's add an instance in `iad` which is Ashburn, Virginia (US). This puts an instance on both coasts of the US. If your app already runs in `iad` (see `primary_region` in `fly.toml`), pick a different region.
 
 ```console
-$ fly regions add ewr
-Region Pool:
-ewr
-sea
-Backup Region:
-iad
-lax
-sjc
-vin
+$ fly scale count 1 --region iad
 ```
 
-Looking at the status shows that we're only in 1 region because our count is set to 1.
+Now the status shows our instances spread across 2 regions!
 
 ```console
 $ fly status
 ...
-Instances
-ID       VERSION REGION DESIRED STATUS  HEALTH CHECKS      RESTARTS CREATED
-cdf6c422 29      sea    run     running 1 total, 1 passing 0        58s ago
-```
-
-Let's add a 2nd instance and see it deploy to `ewr`.
-
-```console
-$ fly scale count 2
-Count changed to 2
-```
-
-Now the status shows we have two instances spread across 2 regions!
-
-```console
-$ fly status
-...
-Instances
-ID       VERSION REGION DESIRED STATUS  HEALTH CHECKS      RESTARTS CREATED
-0a8e6666 30      ewr    run     running 1 total, 1 passing 0        16s ago
-cdf6c422 30      sea    run     running 1 total, 1 passing 0        6m47s ago
+Machines
+ PROCESS │ ID             │ VERSION │ REGION │ STATE   │ ROLE │ CHECKS │ LAST UPDATED
+ app     │ 84e690b2d69198 │ 5       │ sjc    │ started │      │        │ 2026-12-18T01:29:36Z
+ app     │ 86ed06be332208 │ 5       │ iad    │ started │      │        │ 2026-12-18T01:29:23Z
+ app     │ 8edded2f04d428 │ 5       │ sjc    │ started │      │        │ 2026-12-18T01:29:51Z
 ```
 
 Let's ensure they are clustered together.
@@ -281,10 +248,11 @@ $ fly ssh console -C "/app/bin/my_app remote"
 
 ```elixir
 iex(my-app-1234@fdaa:0:1da8:a7b:ac2:cdf6:c422:2)1> Node.list
-[:"my-app-1234@fdaa:0:1da8:a7b:ab2:a8e:6666:2"]
+[:"my-app-1234@fdaa:0:1da8:a7b:ab2:a8e:6666:2",
+ :"my-app-1234@fdaa:0:1da8:a7b:ac4:eb41:19d3:2"]
 ```
 
-We have two instances of our application deployed to the West and East coasts of the North American continent and they are clustered together! Our users will automatically be directed to the server nearest them.
+We have instances of our application deployed to the West and East coasts of the North American continent and they are clustered together! Our users will automatically be directed to the server nearest them.
 
 The Fly.io platform has built-in distribution support making it easy to cluster distributed Elixir nodes in multiple regions.
 
