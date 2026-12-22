@@ -40,3 +40,10 @@
     post "/<%= schema.plural %>/log-in", <%= inspect schema.alias %>SessionController, :create
     delete "/<%= schema.plural %>/log-out", <%= inspect schema.alias %>SessionController, :delete<% end %>
   end
+<%= if change_password_route? do %>
+  scope "/", <%= inspect Module.concat(context.web_module, schema.web_namespace) %> do
+    pipe_through [:browser]
+
+    get "/.well-known/change-password", <%= inspect schema.alias %>SessionController, :change_password
+  end
+<% end %>

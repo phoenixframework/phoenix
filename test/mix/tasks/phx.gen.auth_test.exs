@@ -196,6 +196,12 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
                    post "/users/log-in", UserSessionController, :create
                    delete "/users/log-out", UserSessionController, :delete
                  end
+
+                 scope "/", MyAppWeb do
+                   pipe_through [:browser]
+
+                   get "/.well-known/change-password", UserSessionController, :change_password
+                 end
                """
       end)
 
@@ -336,6 +342,12 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
                    post "/users/log-in", UserSessionController, :create
                    delete "/users/log-out", UserSessionController, :delete
                  end
+
+                 scope "/", MyAppWeb do
+                   pipe_through [:browser]
+
+                   get "/.well-known/change-password", UserSessionController, :change_password
+                 end
                """
       end)
 
@@ -423,6 +435,12 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
                    post "/users/log-in", UserSessionController, :create
                    delete "/users/log-out", UserSessionController, :delete
                  end
+
+                 scope "/", MyAppWeb do
+                   pipe_through [:browser]
+
+                   get "/.well-known/change-password", UserSessionController, :change_password
+                 end
                """
       end)
     end)
@@ -478,6 +496,12 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
                    get "/users/log-in/:token", UserSessionController, :confirm
                    post "/users/log-in", UserSessionController, :create
                    delete "/users/log-out", UserSessionController, :delete
+                 end
+
+                 scope "/", MyAppWeb do
+                   pipe_through [:browser]
+
+                   get "/.well-known/change-password", UserSessionController, :change_password
                  end
                """
       end)
@@ -637,6 +661,12 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
                    get "/users/log-in/:token", UserSessionController, :confirm
                    post "/users/log-in", UserSessionController, :create
                    delete "/users/log-out", UserSessionController, :delete
+                 end
+
+                 scope "/", MyAppWeb.Warehouse do
+                   pipe_through [:browser]
+
+                   get "/.well-known/change-password", UserSessionController, :change_password
                  end
                """
       end)
@@ -1533,6 +1563,45 @@ defmodule Mix.Tasks.Phx.Gen.AuthTest do
         auth_end_matches = Regex.scan(~r/phoenix-gen-auth-end/, file)
         assert length(auth_end_matches) == 1
       end)
+    end)
+  end
+
+  test "does not duplicate the change-password route when run multiple times", config do
+    in_tmp_phx_project(config.test, fn ->
+      send(self(), {:mix_shell_input, :yes?, false})
+
+      Gen.Auth.run(
+        ~w(Accounts User users --no-compile),
+        ecto_adapter: Ecto.Adapters.Postgres
+      )
+
+      send(self(), {:mix_shell_input, :yes?, false})
+
+      Gen.Auth.run(
+        ~w(Admins Admin admins --no-compile),
+        ecto_adapter: Ecto.Adapters.Postgres
+      )
+
+      assert_file("lib/my_app_web/router.ex", fn file ->
+        assert [_] = Regex.scan(~r|"/.well-known/change-password"|, file)
+        assert file =~ ~s|get "/.well-known/change-password", UserSessionController|
+        assert file =~ ~s|get "/admins/log-in", AdminSessionController, :new|
+      end)
+
+      assert_file("lib/my_app_web/controllers/user_session_controller.ex", fn file ->
+        assert file =~ "def change_password(conn, _params)"
+      end)
+
+      assert_file("lib/my_app_web/controllers/admin_session_controller.ex", fn file ->
+        refute file =~ "def change_password"
+      end)
+
+      assert_file("test/my_app_web/controllers/admin_session_controller_test.exs", fn file ->
+        refute file =~ "/.well-known/change-password"
+      end)
+
+      assert_received {:mix_shell, :info, ["\nA \"/.well-known/change-password\"" <> notice]}
+      assert notice =~ "route already exists in lib/my_app_web/router.ex"
     end)
   end
 
