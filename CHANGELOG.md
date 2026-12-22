@@ -14,6 +14,10 @@
 
 ## Enhancements
 
+  * [phoenix.js] Long polling retries interrupted requests without rejoining
+    channels while the server keeps the session. New `socket.onSuspend` and
+    `socket.onResume` callbacks report interruptions and recovery without a
+    channel error.
   * The longpoll session token is now sent in a `x-phoenix-longpoll-token`
     header instead of the query string. If you do rolling deploys where both
     old and new nodes are active at the same time, ensure that you deploy
