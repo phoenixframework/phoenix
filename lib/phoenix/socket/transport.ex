@@ -357,7 +357,7 @@ defmodule Phoenix.Socket.Transport do
         conn
 
       true ->
-        Logger.error("""
+        Logger.debug("""
         Could not check origin for Phoenix.Socket transport.
 
         Origin of the request: #{origin}
