@@ -6,6 +6,9 @@ defmodule Phoenix.Socket.V2.JSONSerializer do
   @reply 1
   @broadcast 2
 
+  # Number.MAX_SAFE_INTEGER in JavaScript
+  @max_integer_ref 9_007_199_254_740_991
+
   alias Phoenix.Socket.{Broadcast, Message, Reply}
 
   @impl true
@@ -116,9 +119,21 @@ defmodule Phoenix.Socket.V2.JSONSerializer do
       topic: topic,
       event: event,
       payload: payload,
-      ref: ref,
-      join_ref: join_ref
+      ref: validate_ref!(ref, :ref),
+      join_ref: validate_ref!(join_ref, :join_ref)
     }
+  end
+
+  # Refs are echoed back to the client, so we only accept the
+  # values that can also be encoded in the binary protocol.
+  defp validate_ref!(nil, _kind), do: nil
+  defp validate_ref!(ref, _kind) when is_binary(ref) and byte_size(ref) <= 255, do: ref
+  defp validate_ref!(ref, _kind) when is_integer(ref) and ref in 0..@max_integer_ref, do: ref
+
+  defp validate_ref!(ref, kind) do
+    raise Phoenix.Socket.InvalidMessageError,
+          "invalid #{kind} #{inspect(ref)}, expected nil, a string of at most 255 bytes, " <>
+            "or an integer between 0 and #{@max_integer_ref}"
   end
 
   defp decode_binary(<<
