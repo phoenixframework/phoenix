@@ -57,6 +57,7 @@ defmodule Phoenix.VerifiedRoutesTest do
     get "/posts/skip", PostController, :skip
     get "/should-warn/*all", PostController, :all, warn_on_verify: true
     get "/ø", PostController, :unicode
+    get "/images-gallery", PostController, :show
 
     scope "/", host: "users." do
       post "/host_users/:id/info", UserController, :create
@@ -270,11 +271,24 @@ defmodule Phoenix.VerifiedRoutesTest do
       def foo, do: ~p"/foo"
       def bar, do: ~p"/bar"
       def images_baz, do: ~p"/images/baz"
+      def images_gallery, do: ~p"/images-gallery"
+      def images_suffix(suffix), do: ~p"/images#{suffix}"
+      def images_fragment(section), do: ~p"/images##{section}"
     end
 
     assert PathPrefixes.foo() == "/en/foo"
     assert PathPrefixes.bar() == "/en/bar"
     assert PathPrefixes.images_baz() == "/images/baz"
+    assert PathPrefixes.images_gallery() == "/en/images-gallery"
+    assert PathPrefixes.images_suffix("-gallery") == "/en/images-gallery"
+    assert PathPrefixes.images_fragment("section") == "/images#section"
+  end
+
+  test "static paths match only complete path segments" do
+    assert ~p"/images-gallery" == "/images-gallery"
+    assert url(~p"/images-gallery") == "https://example.com/images-gallery"
+    assert url(~p"/images/foo.png") == "https://static.example.com/images/foo.png"
+    assert url(~p"/images#section") == "https://static.example.com/images#section"
   end
 
   test "unverified_path" do
