@@ -88,11 +88,11 @@ defmodule Phoenix.Logger do
   that contains the terms `password` or `secret`. The match is
   case sensitive.
 
-  Phoenix's default is `["password"]`.
+  Phoenix's default is `["password", "token"]`.
 
   Parameter filtering does not change the logged request path. For example,
-  adding `"token"` to `:filter_parameters` hides the value in the parameter
-  log, but a request to `/reset/:token` still logs the token in the path.
+  the default filter hides a `token` parameter in the parameter log, but a
+  request to `/reset/:token` still logs the token in the path.
 
   Phoenix can filter all parameters by default and selectively keep
   parameters. This can be configured like so:
