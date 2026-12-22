@@ -3,6 +3,7 @@ import {
   TRANSPORTS,
   AUTH_TOKEN_PREFIX,
   MAX_LONGPOLL_BATCH_SIZE,
+  CLOSE_SESSION_GONE,
   DEFAULT_RESUME_AFTER_MS
 } from "./constants"
 
@@ -109,8 +110,8 @@ export default class LongPoll {
     }
     // the first poll starts the session, which has no messages to acknowledge yet
     const params = this.token === null ? {} : {"phx:ack": this.ack}
-    // A poll after a failed one resumes the session. The server can check the
-    // connection again, as the client may have lost access in the meantime.
+    // A poll after a failed one resumes the session. The server answers it
+    // right away, so that we can report that we recovered.
     if(this.retries.GET > 0){ params["phx:resume"] = 1 }
     this.ajax("GET", headers, null, params, () => this.retryOr("GET", () => this.poll(), () => this.ontimeout()), resp => {
       if(resp){
@@ -118,7 +119,7 @@ export default class LongPoll {
         if(status === 410 && this.token !== null){
           // In case we already have a token, this means that our existing session
           // is gone. We fail so that the client rejoins its channels.
-          this.closeAndRetry(410, 3410, "session_gone", false)
+          this.closeAndRetry(410, CLOSE_SESSION_GONE, "session_gone", false)
           return
         }
         this.token = token
