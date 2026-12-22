@@ -231,6 +231,33 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
   end
 
   # Polls until a message matching `fun` arrives and returns all messages received.
+  defp wait_for_pending_poll(attempts \\ 50) do
+    pending? =
+      Enum.any?(DynamicSupervisor.which_children(Phoenix.Transports.LongPoll.Supervisor), fn
+        {_, pid, _, _} when is_pid(pid) ->
+          try do
+            match?({_, _}, :sys.get_state(pid).client_ref)
+          catch
+            :exit, _ -> false
+          end
+
+        _ ->
+          false
+      end)
+
+    cond do
+      pending? ->
+        :ok
+
+      attempts > 0 ->
+        Process.sleep(5)
+        wait_for_pending_poll(attempts - 1)
+
+      true ->
+        flunk("timed out waiting for the long poll to register")
+    end
+  end
+
   defp poll_until(vsn, session, fun, acc \\ []) do
     resp = poll(:get, "/ws", vsn, session)
     assert resp.body["status"] == 200
@@ -1074,6 +1101,28 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           assert_receive {:DOWN, _, :process, ^chan2, {:shutdown, :disconnected}}
 
           poll(:get, "/ws", @vsn, session)
+          assert resp.body["status"] == 410
+        end
+
+        test "a waiting poll is answered with 410 when its session disconnects" do
+          resp = poll(:get, "/ws", @vsn, %{"user_id" => "457"}, %{})
+          session = Map.take(resp.body, ["token"])
+
+          poll(:post, "/ws", @vsn, session, %{
+            "topic" => "room:lpwaitingpoll",
+            "event" => "phx_join",
+            "ref" => "1",
+            "payload" => %{}
+          })
+
+          # Drain buffered join events so the next GET is actually waiting.
+          poll_until(@vsn, session, &match?(%Message{event: "joined"}, &1))
+
+          poll_task = Task.async(fn -> poll(:get, "/ws", @vsn, session) end)
+          assert :ok = wait_for_pending_poll()
+          Endpoint.broadcast("user_sockets:457", "disconnect", %{})
+
+          resp = Task.await(poll_task, 2_000)
           assert resp.body["status"] == 410
         end
 
