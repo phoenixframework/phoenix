@@ -668,32 +668,7 @@ defmodule Phoenix.Endpoint do
       def call(conn, opts) do
         conn = %{conn | script_name: script_name(), secret_key_base: config(:secret_key_base)}
         conn = Plug.Conn.put_private(conn, :phoenix_endpoint, __MODULE__)
-
-        try do
-          super(conn, opts)
-        rescue
-          e in Plug.Conn.WrapperError ->
-            %{conn: conn, kind: kind, reason: reason, stack: stack} = e
-
-            Phoenix.Endpoint.RenderErrors.__catch__(
-              conn,
-              kind,
-              reason,
-              stack,
-              config(:render_errors)
-            )
-        catch
-          kind, reason ->
-            stack = __STACKTRACE__
-
-            Phoenix.Endpoint.RenderErrors.__catch__(
-              conn,
-              kind,
-              reason,
-              stack,
-              config(:render_errors)
-            )
-        end
+        Phoenix.Endpoint.RenderErrors.__call__(conn, __MODULE__, fn -> super(conn, opts) end)
       end
 
       @doc false

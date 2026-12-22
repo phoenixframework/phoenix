@@ -188,6 +188,140 @@ defmodule Phoenix.Endpoint.RenderErrorsTest do
     end
   end
 
+  defmodule BlockingPlug do
+    def call(conn, parent) do
+      send(parent, {:entered, self()})
+
+      receive do
+        :ok -> Plug.Conn.send_resp(conn, 200, "ok")
+        :boom -> raise "oops"
+      end
+    end
+  end
+
+  test "RenderErrors does not pin the calling module across consecutive hot code reloads" do
+    mod = Phoenix.Endpoint.RenderErrorsTest.HotReloadPlug
+
+    [bin1, bin2, bin3] =
+      compile_versions(mod, fn version ->
+        """
+        defmodule #{inspect(mod)} do
+          use Phoenix.Endpoint.RenderErrors, view: #{inspect(__MODULE__)}, accepts: ~w(html json)
+
+          def version, do: #{version}
+
+          def call(conn, _opts) do
+            Phoenix.Endpoint.RenderErrorsTest.BlockingPlug.call(conn, conn.assigns.parent)
+          end
+        end
+        """
+      end)
+
+    on_exit(fn -> purge_module(mod) end)
+    purge_module(mod)
+    {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin1)
+
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        conn =
+          conn(:get, "/")
+          |> put_endpoint()
+          |> Plug.Conn.assign(:parent, parent)
+
+        try do
+          apply(mod, :call, [conn, []])
+        rescue
+          e in RuntimeError ->
+            send(parent, {:rescued, self(), e.message, sent_resp(conn)})
+        end
+      end)
+
+    assert_receive {:entered, ^pid}
+
+    for bin <- [bin2, bin3] do
+      {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin)
+      refute :erlang.check_process_code(pid, mod)
+      assert :code.soft_purge(mod)
+      assert Process.alive?(pid)
+    end
+
+    send(pid, :boom)
+    assert_receive {:rescued, ^pid, "oops", {500, _headers, "Got 500 from error with GET"}}
+  end
+
+  test "Phoenix.Endpoint does not pin the endpoint module in its error-handling wrapper across reloads" do
+    mod = Phoenix.Endpoint.RenderErrorsTest.HotReloadEndpoint
+    Application.put_env(:phoenix, mod, render_errors: [view: __MODULE__, accepts: ~w(html json)])
+
+    [bin1, bin2, bin3] =
+      compile_versions(mod, fn version ->
+        """
+        defmodule #{inspect(mod)} do
+          use Phoenix.Endpoint, otp_app: :phoenix
+
+          def version, do: #{version}
+
+          def call(conn, _opts) do
+            Phoenix.Endpoint.RenderErrorsTest.BlockingPlug.call(conn, conn.assigns.parent)
+          end
+        end
+        """
+      end)
+
+    on_exit(fn -> purge_module(mod) end)
+    purge_module(mod)
+    {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin1)
+    start_supervised!(mod)
+
+    parent = self()
+
+    pid =
+      spawn_link(fn ->
+        conn = conn(:get, "/") |> Plug.Conn.assign(:parent, parent)
+
+        try do
+          apply(mod, :call, [conn, []])
+        rescue
+          e in RuntimeError ->
+            send(parent, {:rescued, self(), e.message, sent_resp(conn)})
+        end
+      end)
+
+    assert_receive {:entered, ^pid}
+
+    for bin <- [bin2, bin3] do
+      {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin)
+      refute :erlang.check_process_code(pid, mod)
+      assert :code.soft_purge(mod)
+      assert Process.alive?(pid)
+    end
+
+    send(pid, :boom)
+    assert_receive {:rescued, ^pid, "oops", {500, _headers, "Got 500 from error with GET"}}
+  end
+
+  defp compile_versions(mod, source_fn) do
+    ExUnit.CaptureIO.capture_io(:stderr, fn ->
+      for version <- 1..3 do
+        [{^mod, bin}] = Code.compile_string(source_fn.(version))
+        send(self(), {:compiled, version, bin})
+      end
+    end)
+
+    for version <- 1..3 do
+      assert_received {:compiled, ^version, bin}
+      bin
+    end
+  end
+
+  defp purge_module(mod) do
+    :code.purge(mod)
+    :code.delete(mod)
+    :code.purge(mod)
+  end
+
   defp put_endpoint(conn) do
     Plug.Conn.put_private(conn, :phoenix_endpoint, Endpoint)
   end
