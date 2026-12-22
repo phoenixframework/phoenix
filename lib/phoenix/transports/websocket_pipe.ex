@@ -225,7 +225,7 @@ defmodule Phoenix.Transports.WebSocket.Pipe do
 
   defp check_resume(session, priv_topic, opts) do
     ref = Process.monitor(session)
-    send(session, {:resume, self(), ref, :websocket, priv_topic})
+    send(session, {:resume, self(), ref, {:websocket, opts[:window_ms]}, priv_topic})
 
     receive do
       {:resumed, ^ref} ->
