@@ -41,6 +41,19 @@ defmodule Mix.Tasks.Phx.Digest do
   It is possible to digest the stylesheet asset references without the query
   string "?vsn=d" with the option `--no-vsn`.
 
+  ## Reproducible builds
+
+  The cache manifest records the time at which each file was digested.
+  If the `SOURCE_DATE_EPOCH` environment variable is set to a Unix
+  timestamp, as build tools do for
+  [reproducible builds](https://reproducible-builds.org/docs/source-date-epoch/),
+  that time is recorded instead of the current one, so digesting the
+  same files always gives the same manifest.
+
+  Note that `mix phx.digest.clean` compares the recorded time with its
+  `--age` option, so it removes previous versions digested this way as
+  soon as `SOURCE_DATE_EPOCH` is older than `--age`.
+
   ## Options
 
     * `-o, --output` - indicates the path to your compiled

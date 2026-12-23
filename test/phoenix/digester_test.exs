@@ -14,6 +14,10 @@ defmodule Phoenix.DigesterTest do
   setup do
     File.rm_rf!(@output_path)
     on_exit(fn -> File.rm_rf!(@output_path) end)
+
+    # Some environments set it, such as a Nix shell, and the
+    # tests expect the current time in the cache manifest
+    System.delete_env("SOURCE_DATE_EPOCH")
     :ok
   end
 
@@ -138,6 +142,29 @@ defmodule Phoenix.DigesterTest do
                       2
     after
       File.rm_rf!("tmp/digest")
+    end
+
+    test "uses SOURCE_DATE_EPOCH as the mtime of new versions" do
+      put_source_date_epoch("1700000000")
+
+      input_path = "test/fixtures/digest/priv/static/"
+      assert :ok = Phoenix.Digester.compile(input_path, @output_path, true)
+      json = Path.join(@output_path, "cache_manifest.json") |> json_read!()
+
+      mtimes = for {_, digest} <- json["digests"], uniq: true, do: digest["mtime"]
+      assert mtimes == [:calendar.datetime_to_gregorian_seconds({{2023, 11, 14}, {22, 13, 20}})]
+    end
+
+    test "uses the current time when SOURCE_DATE_EPOCH is not a Unix timestamp" do
+      put_source_date_epoch("2023-11-14")
+
+      input_path = "test/fixtures/digest/priv/static/"
+      assert :ok = Phoenix.Digester.compile(input_path, @output_path, true)
+      json = Path.join(@output_path, "cache_manifest.json") |> json_read!()
+
+      for {_, digest} <- json["digests"] do
+        assert_in_delta digest["mtime"], now(), 2
+      end
     end
 
     test "excludes files that no longer exist from cache manifest" do
@@ -574,6 +601,11 @@ defmodule Phoenix.DigesterTest do
     path
     |> File.read!()
     |> Phoenix.json_library().decode!()
+  end
+
+  defp put_source_date_epoch(value) do
+    System.put_env("SOURCE_DATE_EPOCH", value)
+    on_exit(fn -> System.delete_env("SOURCE_DATE_EPOCH") end)
   end
 
   defp add_digest_test_compressor() do

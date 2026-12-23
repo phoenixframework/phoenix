@@ -144,11 +144,22 @@ defmodule Phoenix.Digester do
   defp build_digest(file) do
     %{
       logical_path: manifest_join(file.relative_path, file.filename),
-      mtime: now(),
+      mtime: mtime(),
       size: file.size,
       digest: file.digest,
       sha512: Base.encode64(:crypto.hash(:sha512, file.digested_content))
     }
+  end
+
+  @unix_epoch :calendar.datetime_to_gregorian_seconds({{1970, 1, 1}, {0, 0, 0}})
+
+  # Follows https://reproducible-builds.org/specs/source-date-epoch/
+  # so that digesting the same files can give the same manifest.
+  defp mtime do
+    case Integer.parse(System.get_env("SOURCE_DATE_EPOCH", "")) do
+      {unix_seconds, ""} -> @unix_epoch + unix_seconds
+      _ -> now()
+    end
   end
 
   defp manifest_join(".", filename), do: filename
