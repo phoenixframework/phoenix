@@ -161,4 +161,4 @@ You can use this same approach for migrations to create any custom command to ru
 
 ## Clustering
 
-It is also important to configure your release for clustering, especially if you are using the long-polling transport (which is enabled by default but can be disabled). The exact details will depend on the plateform you deploy to. See our [clustering](clustering.md) guide.
+It is also important to configure your release for clustering, especially if you are using the long-polling transport (which is enabled by default but can be disabled). The exact details will depend on the platform you deploy to. See our [clustering](clustering.md) guide.
