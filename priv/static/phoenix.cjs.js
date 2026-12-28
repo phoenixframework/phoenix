@@ -675,8 +675,6 @@ var LongPoll = class {
     this.currentBatch = null;
     this.currentBatchTimer = null;
     this.batchBuffer = [];
-    this.resumable = false;
-    this.degraded = false;
     this.ack = 0;
     this.seq = 0;
     this.retries = { GET: 0, POST: 0 };
@@ -729,8 +727,8 @@ var LongPoll = class {
     if (this.authToken) {
       headers["X-Phoenix-AuthToken"] = this.authToken;
     }
-    const params = this.resumable ? { "phx:ack": this.ack } : {};
-    if (this.resumable && this.retries.GET > 0) {
+    const params = this.token === null ? {} : { "phx:ack": this.ack };
+    if (this.retries.GET > 0) {
       params["phx:resume"] = 1;
     }
     this.ajax("GET", headers, null, params, () => this.retryOr("GET", () => this.poll(), () => this.ontimeout()), (resp) => {
@@ -741,12 +739,9 @@ var LongPoll = class {
           return;
         }
         this.token = token;
-        if (last !== void 0) {
-          this.resumable = !this.degraded;
-        } else if (this.resumable && (status === 200 || status === 204)) {
-          if (!this.degrade()) {
-            return;
-          }
+        if (last === void 0 && (status === 200 || status === 204 || status === 410)) {
+          this.unsupportedServer();
+          return;
         }
       } else {
         status = 0;
@@ -756,15 +751,13 @@ var LongPoll = class {
       }
       switch (status) {
         case 200:
-          if (last !== void 0) {
-            const first = last - messages.length + 1;
-            if (first > this.ack + 1) {
-              this.closeAndRetry(0, 1011, "lost messages", false);
-              return;
-            }
-            messages = messages.slice(Math.max(0, this.ack + 1 - first));
-            this.ack = Math.max(this.ack, last);
+          const first = last - messages.length + 1;
+          if (first > this.ack + 1) {
+            this.closeAndRetry(0, 1011, "lost messages", false);
+            return;
           }
+          messages = messages.slice(Math.max(0, this.ack + 1 - first));
+          this.ack = Math.max(this.ack, last);
           messages.forEach((msg) => {
             this.scheduleMessage(() => this.onmessage({ data: decodeMessage(msg) }));
           });
@@ -837,16 +830,15 @@ var LongPoll = class {
     const next = offset + MAX_LONGPOLL_BATCH_SIZE;
     const batch = messages.slice(offset, next);
     const retry = () => this.batchSend(messages, seq, offset);
-    const params = this.resumable ? { "phx:seq": seq + offset } : {};
+    const params = { "phx:seq": seq + offset };
     this.ajax("POST", { "Content-Type": "application/x-ndjson" }, batch.join("\n"), params, () => this.retryOr("POST", retry, () => this.ontimeout()), (resp) => {
       if (!resp) {
         this.retryOr("POST", retry, () => this.closeAndRetry(null, 1011, "internal server error", false));
       } else if (resp.status !== 200) {
         this.closeAndRetry(resp && resp.status, 1011, "internal server error", false);
+      } else if (resp.seq === void 0) {
+        this.unsupportedServer();
       } else {
-        if (this.resumable && resp.seq === void 0 && !this.degrade()) {
-          return;
-        }
         this.succeeded("POST");
         if (next < messages.length) {
           this.batchSend(messages, seq, next);
@@ -862,29 +854,21 @@ var LongPoll = class {
   /**
    * @private
    *
-   * Stops resuming for the rest of the session. A node with an older server, as
-   * during a rolling deploy, does not forward our ack and seq. Retrying through it
-   * could lose or duplicate messages, so we fail like we do with an older server.
-   *
-   * TODO: Remove in Phoenix 1.9, when no cluster mixes older and newer nodes.
+   * Fails for a server before Phoenix v1.8.20, which neither numbers its messages nor
+   * drops the ones we send again. A node with such a server, as during a rolling deploy,
+   * does not forward our ack and seq either, so we could lose or duplicate messages.
    */
-  degrade() {
-    this.degraded = true;
-    this.resumable = false;
-    if (this.retries.GET > 0 || this.retries.POST > 0) {
-      this.closeAndRetry(0, 1011, "session no longer resumable", false);
-      return false;
-    }
-    return true;
+  unsupportedServer() {
+    console && console.error("phoenix: the server does not number its long poll messages, which requires Phoenix v1.8.20 or later on all nodes");
+    this.closeAndRetry("unsupported server", 1011, "unsupported server", false);
   }
   /**
    * @private
    *
-   * Retries a failed request with backoff when the server keeps our session,
-   * otherwise fails.
+   * Retries a failed request with backoff when we have a session, otherwise fails.
    */
   retryOr(method, retry, fail) {
-    if (!this.resumable) {
+    if (this.token === null) {
       return fail();
     }
     this.retries[method]++;
@@ -898,9 +882,6 @@ var LongPoll = class {
     }
     const timer = setTimeout(() => {
       this.retryTimers.delete(timer);
-      if (!this.resumable) {
-        return fail();
-      }
       retry();
     }, delay);
     this.retryTimers.add(timer);
