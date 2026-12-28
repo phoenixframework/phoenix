@@ -64,6 +64,7 @@ var Phoenix = (() => {
   var SOCKET_STATES = { connecting: 0, open: 1, closing: 2, closed: 3 };
   var MAX_LONGPOLL_BATCH_SIZE = 100;
   var DEFAULT_TIMEOUT = 1e4;
+  var DEFAULT_RESUME_AFTER_MS = (tries) => [100, 500, 1e3, 2e3][tries - 1] || 5e3;
   var WS_CLOSE_NORMAL = 1e3;
   var CHANNEL_STATES = {
     closed: "closed",
@@ -686,10 +687,19 @@ var Phoenix = (() => {
       this.skipHeartbeat = true;
       this.reqs = /* @__PURE__ */ new Set();
       this.messageTimers = /* @__PURE__ */ new Set();
+      this.awaitingMessages = false;
       this.awaitingBatchAck = false;
       this.currentBatch = null;
       this.currentBatchTimer = null;
       this.batchBuffer = [];
+      this.resumable = false;
+      this.degraded = false;
+      this.ack = 0;
+      this.seq = 0;
+      this.retries = { GET: 0, POST: 0 };
+      this.resumeAfterMs = DEFAULT_RESUME_AFTER_MS;
+      this.retryTimers = /* @__PURE__ */ new Set();
+      this.interrupted = false;
       this.onopen = function() {
       };
       this.onerror = function() {
@@ -698,6 +708,10 @@ var Phoenix = (() => {
       };
       this.onclose = function() {
       };
+      this.onsuspend = function() {
+      };
+      this.onresume = function() {
+      };
       this.pollEndpoint = this.normalizeEndpoint(endPoint);
       this.readyState = SOCKET_STATES.connecting;
       setTimeout(() => this.poll(), 0);
@@ -705,8 +719,8 @@ var Phoenix = (() => {
     normalizeEndpoint(endPoint) {
       return endPoint.replace("ws://", "http://").replace("wss://", "https://").replace(new RegExp("(.*)/" + TRANSPORTS.websocket), "$1/" + TRANSPORTS.longpoll);
     }
-    endpointURL() {
-      return Ajax.appendParams(this.pollEndpoint, { token: this.token });
+    endpointURL(params = {}) {
+      return Ajax.appendParams(this.pollEndpoint, Object.assign({ token: this.token }, params));
     }
     closeAndRetry(error, code, reason, wasClean) {
       if (!this.isActive()) {
@@ -732,29 +746,53 @@ var Phoenix = (() => {
       if (this.authToken) {
         headers["X-Phoenix-AuthToken"] = this.authToken;
       }
-      this.ajax("GET", headers, null, () => this.ontimeout(), (resp) => {
+      const params = this.resumable ? { "phx:ack": this.ack } : {};
+      if (this.resumable && this.retries.GET > 0) {
+        params["phx:resume"] = 1;
+      }
+      this.ajax("GET", headers, null, params, () => this.retryOr("GET", () => this.poll(), () => this.ontimeout()), (resp) => {
         if (resp) {
-          var { status, token, messages } = resp;
+          var { status, token, messages, last } = resp;
           if (status === 410 && this.token !== null) {
             this.closeAndRetry(410, 3410, "session_gone", false);
             return;
           }
           this.token = token;
+          if (last !== void 0) {
+            this.resumable = !this.degraded;
+          } else if (this.resumable && (status === 200 || status === 204)) {
+            if (!this.degrade()) {
+              return;
+            }
+          }
         } else {
           status = 0;
         }
+        if (status === 200) {
+          this.awaitingMessages = true;
+        }
         switch (status) {
           case 200:
+            if (last !== void 0) {
+              const first = last - messages.length + 1;
+              if (first > this.ack + 1) {
+                this.closeAndRetry(0, 1011, "lost messages", false);
+                return;
+              }
+              messages = messages.slice(Math.max(0, this.ack + 1 - first));
+              this.ack = Math.max(this.ack, last);
+            }
             messages.forEach((msg) => {
-              const timer = setTimeout(() => {
-                this.messageTimers.delete(timer);
-                this.onmessage({ data: decodeMessage(msg) });
-              }, 0);
-              this.messageTimers.add(timer);
+              this.scheduleMessage(() => this.onmessage({ data: decodeMessage(msg) }));
             });
-            this.poll();
+            this.scheduleMessage(() => {
+              this.awaitingMessages = false;
+              this.succeeded("GET");
+              this.poll();
+            });
             break;
           case 204:
+            this.succeeded("GET");
             this.poll();
             break;
           case 410:
@@ -767,6 +805,8 @@ var Phoenix = (() => {
             this.close(1008, "forbidden", false);
             break;
           case 0:
+            this.retryOr("GET", () => this.poll(), () => this.closeAndRetry(500, 1011, "internal server error", false));
+            break;
           case 500:
             this.closeAndRetry(500, 1011, "internal server error", false);
             break;
@@ -775,6 +815,13 @@ var Phoenix = (() => {
         }
       });
     }
+    scheduleMessage(callback) {
+      const timer = setTimeout(() => {
+        this.messageTimers.delete(timer);
+        callback();
+      }, 0);
+      this.messageTimers.add(timer);
+    }
     // we collect all pushes within the current event loop by
     // setTimeout 0, which optimizes back-to-back procedural
     // pushes against an empty buffer
@@ -782,34 +829,108 @@ var Phoenix = (() => {
       if (typeof body !== "string") {
         body = arrayBufferToBase64(body);
       }
+      this.seq++;
       if (this.currentBatch) {
         this.currentBatch.push(body);
       } else if (this.awaitingBatchAck) {
+        if (this.batchBuffer.length === 0) {
+          this.batchBufferSeq = this.seq;
+        }
         this.batchBuffer.push(body);
       } else {
         this.currentBatch = [body];
+        const seq = this.seq;
         this.currentBatchTimer = setTimeout(() => {
-          this.batchSend(this.currentBatch);
+          this.batchSend(this.currentBatch, seq);
           this.currentBatch = null;
         }, 0);
       }
     }
-    batchSend(messages, offset = 0) {
+    batchSend(messages, seq, offset = 0) {
+      if (!this.isActive()) {
+        return;
+      }
       this.awaitingBatchAck = true;
       const next = offset + MAX_LONGPOLL_BATCH_SIZE;
       const batch = messages.slice(offset, next);
-      this.ajax("POST", { "Content-Type": "application/x-ndjson" }, batch.join("\n"), () => this.ontimeout(), (resp) => {
-        if (!resp || resp.status !== 200) {
+      const retry = () => this.batchSend(messages, seq, offset);
+      const params = this.resumable ? { "phx:seq": seq + offset } : {};
+      this.ajax("POST", { "Content-Type": "application/x-ndjson" }, batch.join("\n"), params, () => this.retryOr("POST", retry, () => this.ontimeout()), (resp) => {
+        if (!resp) {
+          this.retryOr("POST", retry, () => this.closeAndRetry(null, 1011, "internal server error", false));
+        } else if (resp.status !== 200) {
           this.closeAndRetry(resp && resp.status, 1011, "internal server error", false);
-        } else if (next < messages.length) {
-          this.batchSend(messages, next);
-        } else if (this.batchBuffer.length > 0) {
-          this.batchSend(this.batchBuffer);
-          this.batchBuffer = [];
         } else {
-          this.awaitingBatchAck = false;
+          if (this.resumable && resp.seq === void 0 && !this.degrade()) {
+            return;
+          }
+          this.succeeded("POST");
+          if (next < messages.length) {
+            this.batchSend(messages, seq, next);
+          } else if (this.batchBuffer.length > 0) {
+            this.batchSend(this.batchBuffer, this.batchBufferSeq);
+            this.batchBuffer = [];
+          } else {
+            this.awaitingBatchAck = false;
+          }
         }
       });
+    }
+    /**
+     * @private
+     *
+     * Stops resuming for the rest of the session. A node with an older server, as
+     * during a rolling deploy, does not forward our ack and seq. Retrying through it
+     * could lose or duplicate messages, so we fail like we do with an older server.
+     *
+     * TODO: Remove in Phoenix 1.9, when no cluster mixes older and newer nodes.
+     */
+    degrade() {
+      this.degraded = true;
+      this.resumable = false;
+      if (this.retries.GET > 0 || this.retries.POST > 0) {
+        this.closeAndRetry(0, 1011, "session no longer resumable", false);
+        return false;
+      }
+      return true;
+    }
+    /**
+     * @private
+     *
+     * Retries a failed request with backoff when the server keeps our session,
+     * otherwise fails.
+     */
+    retryOr(method, retry, fail) {
+      if (!this.resumable) {
+        return fail();
+      }
+      this.retries[method]++;
+      const delay = this.resumeAfterMs(this.retries[method]);
+      if (this.retries[method] > 1 && !this.interrupted) {
+        this.interrupted = true;
+        this.onsuspend();
+      }
+      if (!this.isActive()) {
+        return;
+      }
+      const timer = setTimeout(() => {
+        this.retryTimers.delete(timer);
+        if (!this.resumable) {
+          return fail();
+        }
+        retry();
+      }, delay);
+      this.retryTimers.add(timer);
+    }
+    /**
+     * @private
+     */
+    succeeded(method) {
+      this.retries[method] = 0;
+      if (this.interrupted && !this.awaitingMessages && this.retries.GET === 0 && this.retries.POST === 0) {
+        this.interrupted = false;
+        this.onresume();
+      }
     }
     close(code, reason, wasClean) {
       this.stop(SOCKET_STATES.closed);
@@ -829,6 +950,12 @@ var Phoenix = (() => {
         clearTimeout(timer);
       }
       this.messageTimers.clear();
+      this.awaitingMessages = false;
+      for (let timer of this.retryTimers) {
+        clearTimeout(timer);
+      }
+      this.retryTimers.clear();
+      this.interrupted = false;
       this.batchBuffer = [];
       this.awaitingBatchAck = false;
       clearTimeout(this.currentBatchTimer);
@@ -847,7 +974,7 @@ var Phoenix = (() => {
         this.onclose(opts);
       }
     }
-    ajax(method, headers, body, onCallerTimeout, callback) {
+    ajax(method, headers, body, params, onCallerTimeout, callback) {
       const request = { req: null };
       this.reqs.add(request);
       let ontimeout = () => {
@@ -855,7 +982,7 @@ var Phoenix = (() => {
           onCallerTimeout();
         }
       };
-      request.req = Ajax.request(method, this.endpointURL(), headers, body, this.timeout, ontimeout, (resp) => {
+      request.req = Ajax.request(method, this.endpointURL(params), headers, body, this.timeout, ontimeout, (resp) => {
         if (this.reqs.delete(request)) {
           callback(resp);
         }
@@ -1184,6 +1311,7 @@ var Phoenix = (() => {
       this.ended = false;
       this.channelsErrored = false;
       this.closeHandled = false;
+      this.suspended = false;
       transport.onopen = () => {
         if (this.isCurrent()) {
           socket.onConnOpen();
@@ -1197,6 +1325,16 @@ var Phoenix = (() => {
       transport.onmessage = (event) => {
         if (this.isCurrent()) {
           socket.onConnMessage(event);
+        }
+      };
+      transport.onsuspend = () => {
+        if (this.isCurrent()) {
+          socket.onConnSuspend(this);
+        }
+      };
+      transport.onresume = () => {
+        if (this.isCurrent()) {
+          socket.onConnResume(this);
         }
       };
       transport.onclose = (event) => {
@@ -1243,7 +1381,7 @@ var Phoenix = (() => {
   // js/phoenix/socket.js
   var Socket = class {
     constructor(endPoint, opts = {}) {
-      this.stateChangeCallbacks = { open: [], close: [], error: [], message: [] };
+      this.stateChangeCallbacks = { open: [], close: [], error: [], message: [], suspend: [], resume: [] };
       this.channels = [];
       this.sendBuffer = [];
       this.ref = 0;
@@ -1311,6 +1449,7 @@ var Phoenix = (() => {
         };
       }
       this.longpollerTimeout = opts.longpollerTimeout || 2e4;
+      this.resumeAfterMs = opts.resumeAfterMs || DEFAULT_RESUME_AFTER_MS;
       this.params = closure(opts.params || {});
       this.endPoint = `${endPoint}/${TRANSPORTS.websocket}`;
       this.vsn = opts.vsn || DEFAULT_VSN;
@@ -1520,6 +1659,28 @@ var Phoenix = (() => {
       return ref;
     }
     /**
+     * Registers a callback when the transport is interrupted but keeps its session
+     * and retries. Channels remain joined and pushes are buffered by the transport.
+     * Currently supported by LongPoll. A lost session instead emits error/close.
+     * @param {Function} callback
+     */
+    onSuspend(callback) {
+      let ref = this.makeRef();
+      this.stateChangeCallbacks.suspend.push([ref, callback]);
+      return ref;
+    }
+    /**
+     * Registers a callback when a suspended transport recovers the same session,
+     * after delivering the incoming messages buffered at resumption. It does
+     * not wait for replies to outgoing pushes.
+     * @param {Function} callback
+     */
+    onResume(callback) {
+      let ref = this.makeRef();
+      this.stateChangeCallbacks.resume.push([ref, callback]);
+      return ref;
+    }
+    /**
      * Registers callbacks for connection message events
      * @param {Function} callback
      */
@@ -1572,6 +1733,7 @@ var Phoenix = (() => {
       const transport = new this.transport(this.endPointURL(), protocols);
       transport.binaryType = this.binaryType;
       transport.timeout = this.longpollerTimeout;
+      transport.resumeAfterMs = this.resumeAfterMs;
       this.connection = new Connection(this, transport);
       if (previous && previous.isOpen()) {
         this.triggerChanError("connection_closed", previous);
@@ -1792,6 +1954,34 @@ var Phoenix = (() => {
         callback(error, transportBefore, establishedBefore);
       });
       this.triggerChanError("connection_error", connection);
+    }
+    /** @private */
+    onConnSuspend(connection) {
+      if (!this.stillUses(connection) || !connection.isOpen() || connection.suspended) {
+        return;
+      }
+      connection.suspended = true;
+      if (this.hasLogger()) this.log("transport", "suspended");
+      for (let [, callback] of this.stateChangeCallbacks.suspend.slice()) {
+        if (!this.stillUses(connection) || !connection.isOpen()) {
+          break;
+        }
+        callback();
+      }
+    }
+    /** @private */
+    onConnResume(connection) {
+      if (!this.stillUses(connection) || !connection.isOpen() || !connection.suspended) {
+        return;
+      }
+      connection.suspended = false;
+      if (this.hasLogger()) this.log("transport", "resumed");
+      for (let [, callback] of this.stateChangeCallbacks.resume.slice()) {
+        if (!this.stillUses(connection) || !connection.isOpen()) {
+          break;
+        }
+        callback();
+      }
     }
     /**
      * @private
