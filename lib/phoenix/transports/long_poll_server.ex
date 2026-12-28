@@ -111,7 +111,7 @@ defmodule Phoenix.Transports.LongPoll.Server do
     end
   end
 
-  # Nodes before Phoenix v1.8.18 forward requests without the numbers of the messages,
+  # Nodes before Phoenix v1.8.20 forward requests without the numbers of the messages,
   # as do newer nodes for older clients. We cannot serve them, as we would send our
   # messages again and again, so we stop and the client starts a new session.
   def handle_info({:flush, _client_ref, _ref}, state), do: stop_unnumbered(state)
@@ -234,8 +234,8 @@ defmodule Phoenix.Transports.LongPoll.Server do
   defp stop_unnumbered(state) do
     Logger.error(
       "Phoenix.Transports.LongPoll.Server received a long-poll request without message " <>
-        "numbers, which nodes and clients before Phoenix v1.8.18 send, and stops the session. " <>
-        "If you do rolling deploys, deploy Phoenix v1.8.18 or a later v1.8 release first. " <>
+        "numbers, which nodes and clients before Phoenix v1.8.20 send, and stops the session. " <>
+        "If you do rolling deploys, deploy Phoenix v1.8.20 or a later v1.8 release first. " <>
         "Browsers that still run an older phoenix.js client must reload the page"
     )
 

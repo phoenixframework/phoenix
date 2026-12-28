@@ -949,7 +949,7 @@ describe("LongPoll resuming", () => {
     expect(params(last("POST"))["phx:seq"]).toBe("2")
   })
 
-  // A server before Phoenix v1.8.18, like a node with one during a rolling deploy,
+  // A server before Phoenix v1.8.20, like a node with one during a rolling deploy,
   // neither numbers its messages nor drops the ones we send again.
   describe("with an older server", () => {
     beforeEach(() => jest.spyOn(console, "error").mockImplementation(() => {}))

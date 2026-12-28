@@ -225,12 +225,12 @@ defmodule Phoenix.Transports.LongPoll do
     {:no_content, [], ack}
   end
 
-  # Clients number their messages since Phoenix v1.8.18. A browser that still runs an
+  # Clients number their messages since Phoenix v1.8.20. A browser that still runs an
   # older client fails here, starts a new session and fails again until the page reloads.
   defp reject_unnumbered(conn, param) do
     Logger.error(
       "Phoenix.Transports.LongPoll rejected a #{conn.method} request without the #{param} " <>
-        "parameter. Long polling requires the phoenix.js client of Phoenix v1.8.18 or later. " <>
+        "parameter. Long polling requires the phoenix.js client of Phoenix v1.8.20 or later. " <>
         "Browsers that still run an older client must reload the page"
     )
 

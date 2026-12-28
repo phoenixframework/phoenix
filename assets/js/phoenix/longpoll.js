@@ -264,13 +264,13 @@ export default class LongPoll {
   /**
    * @private
    *
-   * Fails for a server before Phoenix v1.8.18, which neither numbers its messages nor
+   * Fails for a server before Phoenix v1.8.20, which neither numbers its messages nor
    * drops the ones we send again. A node with such a server, as during a rolling deploy,
    * does not forward our ack and seq either, so we could lose or duplicate messages.
    */
   unsupportedServer(){
     console && console.error("phoenix: the server does not number its long poll messages, " +
-      "which requires Phoenix v1.8.18 or later on all nodes")
+      "which requires Phoenix v1.8.20 or later on all nodes")
     this.closeAndRetry("unsupported server", 1011, "unsupported server", false)
   }
 

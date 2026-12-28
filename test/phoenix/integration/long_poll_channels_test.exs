@@ -814,7 +814,7 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
         test "#{@mode}: rejects requests without message numbers" do
           vsn = "2.0.0"
           session = join("/ws", "room:lobby", vsn, "1", @mode)
-          # clients before Phoenix v1.8.18 neither acknowledge nor number their messages
+          # clients before Phoenix v1.8.20 neither acknowledge nor number their messages
           url = "http://127.0.0.1:#{@port}/ws/longpoll?" <> URI.encode_query(session)
 
           log =
@@ -832,7 +832,7 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
         end
 
         test "#{@mode}: stops when a node forwards requests without message numbers" do
-          # nodes before Phoenix v1.8.18 forward requests without the numbers
+          # nodes before Phoenix v1.8.20 forward requests without the numbers
           for {topic, request} <- [
                 {"room:flush", {:flush, self(), make_ref()}},
                 {"room:dispatch", {:dispatch, self(), {"[]", :text}, make_ref()}}

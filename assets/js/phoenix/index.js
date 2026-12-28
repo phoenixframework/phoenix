@@ -101,7 +101,7 @@
  * `onResume` runs after delivering the incoming messages buffered at resumption,
  * so callbacks see those updates. It does not wait for replies to outgoing pushes.
  *
- * LongPoll requires Phoenix v1.8.18 or later on every node of the server. With an
+ * LongPoll requires Phoenix v1.8.20 or later on every node of the server. With an
  * older server, it logs an error, and the socket closes and reconnects. If the session
  * expires, the usual error/close events fire and channels rejoin. Push timeouts continue
  * to apply while suspended.
