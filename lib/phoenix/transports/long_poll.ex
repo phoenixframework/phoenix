@@ -195,11 +195,15 @@ defmodule Phoenix.Transports.LongPoll do
         {:messages, messages, ^ref, last} ->
           {:ok, messages, last}
 
+        {:closed, ^ref} ->
+          {:gone, [], ack}
+
         {:now_available, ^ref} ->
           broadcast_from!(endpoint, server_ref, flush)
 
           receive do
             {:messages, messages, ^ref, last} -> {:ok, messages, last}
+            {:closed, ^ref} -> {:gone, [], ack}
           after
             opts[:window_ms] -> expire(endpoint, server_ref, client_ref, ref, ack)
           end

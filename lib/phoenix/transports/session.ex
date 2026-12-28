@@ -182,7 +182,15 @@ defmodule Phoenix.Transports.Session do
 
   def terminate(reason, state) do
     %{handler: {handler, handler_state}} = state
-    handler.terminate(reason, handler_state)
+
+    try do
+      handler.terminate(reason, handler_state)
+    after
+      with {:poll, client_ref, ref} <- state.client do
+        send_client(state, client_ref, {:closed, ref})
+      end
+    end
+
     :ok
   end
 
