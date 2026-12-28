@@ -139,5 +139,9 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
     conn
     |> put_flash(:info, "Logged out successfully.")
     |> <%= inspect schema.alias %>Auth.log_out_<%= schema.singular %>()
-  end
+  end<%= if change_password_route? do %>
+
+  def change_password(conn, _params) do
+    redirect(conn, to: ~p"<%= schema.route_prefix %>/settings")
+  end<% end %>
 end

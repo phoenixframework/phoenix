@@ -220,5 +220,12 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
       refute get_session(conn, :<%= schema.singular %>_token)
       assert Phoenix.Flash.get(conn.assigns.flash, :info) =~ "Logged out successfully"
     end
-  end
+  end<%= if change_password_route? do %>
+
+  describe "GET /.well-known/change-password" do
+    test "redirects to the settings page", %{conn: conn} do
+      conn = get(conn, ~p"/.well-known/change-password")
+      assert redirected_to(conn) == ~p"<%= schema.route_prefix %>/settings"
+    end
+  end<% end %>
 end
