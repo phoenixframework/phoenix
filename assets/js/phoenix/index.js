@@ -101,7 +101,7 @@
  * `onResume` runs after delivering the incoming messages buffered at resumption,
  * so callbacks see those updates. It does not wait for replies to outgoing pushes.
  *
- * Recovery requires Phoenix 1.8.18 or later on the server. With an older
+ * Recovery requires Phoenix 1.8.20 or later on the server. With an older
  * server, and for the rest of a session that reached a node with an older
  * server during a rolling upgrade, failed requests close the socket and
  * channels rejoin. If the session expires, the usual error/close events fire
