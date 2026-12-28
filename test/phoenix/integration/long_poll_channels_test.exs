@@ -192,6 +192,13 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
         pubsub_timeout_ms: 200,
         check_origin: ["//example.com"]
       ]
+
+    socket "/ws/long_window", UserSocket,
+      longpoll: [
+        window_ms: 5_000,
+        pubsub_timeout_ms: 200,
+        check_origin: ["//example.com"]
+      ]
   end
 
   setup %{adapter: adapter} do
@@ -470,6 +477,34 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
       true ->
         Process.sleep(5)
         await_expired(server, retries - 1)
+    end
+  end
+
+  defp drain_until(path, vsn, session, fun) do
+    resp = poll(:get, path, vsn, session)
+    assert resp.body["status"] == 200
+
+    if Enum.any?(resp.body["messages"], fun) do
+      resp.body["last"]
+    else
+      drain_until(path, vsn, session, fun)
+    end
+  end
+
+  defp await_pending_poll(session, retries \\ 200) do
+    {:ok, {:v1, _id, server, _topic}} =
+      Phoenix.Token.verify(Endpoint, Atom.to_string(__MODULE__), session["token"])
+
+    cond do
+      match?({:poll, _, _}, :sys.get_state(server).client) ->
+        :ok
+
+      retries == 0 ->
+        flunk("the listen did not register with the session")
+
+      true ->
+        Process.sleep(5)
+        await_pending_poll(session, retries - 1)
     end
   end
 
@@ -1109,6 +1144,26 @@ defmodule Phoenix.Integration.LongPollChannelsTest do
           resp = poll(:get, "/ws", vsn, session)
           assert [%Message{event: "phx_reply"}, _user_entered, _joined] = resp.body["messages"]
           assert resp.body["last"] == 3
+        end
+
+        test "#{@mode}: answers a waiting poll with 410 when its session disconnects", %{
+          topic: topic
+        } do
+          vsn = "2.0.0"
+          session = join("/ws/long_window", topic, vsn, "1", @mode, %{}, %{"user_id" => "457"})
+
+          last =
+            drain_until("/ws/long_window", vsn, session, &match?(%Message{event: "joined"}, &1))
+
+          waiting = Map.put(session, "phx:ack", to_string(last))
+
+          listen = Task.async(fn -> poll(:get, "/ws/long_window", vsn, waiting) end)
+          await_pending_poll(session)
+
+          Endpoint.broadcast("user_sockets:457", "disconnect", %{})
+
+          resp = Task.await(listen, 1_000)
+          assert resp.body["status"] == 410
         end
       end
 
