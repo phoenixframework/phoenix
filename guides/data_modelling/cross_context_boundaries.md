@@ -267,7 +267,7 @@ We'll need to implement a cart controller for handling cart operations like view
 
     get "/user/settings", UserSettingsController, :edit
     put "/user/settings", UserSettingsController, :update
-    get "/user/settings/confirm-email/:token", UserSettingsController, :confirm_email
+    get "/user/settings/confirm-email", UserSettingsController, :confirm_email
   end
 ...
 ```

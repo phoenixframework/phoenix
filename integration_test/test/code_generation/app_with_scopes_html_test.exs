@@ -17,10 +17,10 @@ defmodule Phoenix.Integration.CodeGeneration.AppWithScopesHtmlTest do
           String.replace(
             file,
             """
-            get "/users/settings/confirm-email/:token", UserSettingsController, :confirm_email
+            get "/users/settings/confirm-email", UserSettingsController, :confirm_email
             """,
             """
-            get "/users/settings/confirm-email/:token", UserSettingsController, :confirm_email
+            get "/users/settings/confirm-email", UserSettingsController, :confirm_email
 
                 resources "/posts", PostController
             """

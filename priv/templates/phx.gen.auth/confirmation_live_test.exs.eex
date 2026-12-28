@@ -17,7 +17,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
       assert html =~ "Confirm and stay logged in"
     end
 
@@ -27,7 +27,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
       refute html =~ "Confirm my account"
       assert html =~ "Keep me logged in on this device"
     end
@@ -40,7 +40,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      {:ok, _lv, html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
       refute html =~ "Confirm my account"
       assert html =~ "Log in"
     end
@@ -51,7 +51,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      {:ok, lv, _html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      {:ok, lv, _html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
 
       form = form(lv, "#confirmation_form", %{"<%= schema.singular %>" => %{"token" => token}})
       render_submit(form)
@@ -70,7 +70,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
       conn = build_conn()
 
       {:ok, _lv, html} =
-        live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+        live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
         |> follow_redirect(conn, ~p"<%= schema.route_prefix %>/log-in")
 
       assert html =~ "Magic link is invalid or it has expired"
@@ -85,7 +85,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
           <%= inspect context.alias %>.deliver_login_instructions(<%= schema.singular %>, url)
         end)
 
-      {:ok, lv, _html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+      {:ok, lv, _html} = live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
 
       form = form(lv, "#login_form", %{"<%= schema.singular %>" => %{"token" => token}})
       render_submit(form)
@@ -101,7 +101,7 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
       conn = build_conn()
 
       {:ok, _lv, html} =
-        live(conn, ~p"<%= schema.route_prefix %>/log-in/#{token}")
+        live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=#{token}")
         |> follow_redirect(conn, ~p"<%= schema.route_prefix %>/log-in")
 
       assert html =~ "Magic link is invalid or it has expired"
@@ -109,7 +109,15 @@ defmodule <%= inspect context.web_module %>.<%= inspect Module.concat(schema.web
 
     test "raises error for invalid token", %{conn: conn} do
       {:ok, _lv, html} =
-        live(conn, ~p"<%= schema.route_prefix %>/log-in/invalid-token")
+        live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm?token=invalid-token")
+        |> follow_redirect(conn, ~p"<%= schema.route_prefix %>/log-in")
+
+      assert html =~ "Magic link is invalid or it has expired"
+    end
+
+    test "raises error for missing token", %{conn: conn} do
+      {:ok, _lv, html} =
+        live(conn, ~p"<%= schema.route_prefix %>/log-in/confirm")
         |> follow_redirect(conn, ~p"<%= schema.route_prefix %>/log-in")
 
       assert html =~ "Magic link is invalid or it has expired"

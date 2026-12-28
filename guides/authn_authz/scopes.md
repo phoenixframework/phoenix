@@ -110,7 +110,7 @@ This creates a new `Blog` context, with a `Post` resource. To ensure the scope i
      live_session :require_authenticated_user,
        on_mount: [{MyAppWeb.UserAuth, :ensure_authenticated}] do
        live "/users/settings", UserLive.Settings, :edit
-       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+       live "/users/settings/confirm-email", UserLive.Settings, :confirm_email
 
 +      live "/posts", PostLive.Index, :index
 +      live "/posts/new", PostLive.Form, :new

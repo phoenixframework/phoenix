@@ -26,7 +26,7 @@
         on_mount: [{<%= inspect auth_module %>, :require_authenticated}] do
         # phx.gen.auth generated routes
         live "/<%= schema.plural %>/settings", <%= inspect schema.alias %>Live.Settings, :edit
-        live "/<%= schema.plural %>/settings/confirm-email/:token", <%= inspect schema.alias %>Live.Settings, :confirm_email
+        live "/<%= schema.plural %>/settings/confirm-email", <%= inspect schema.alias %>Live.Settings, :confirm_email
         # our own routes that require logged in <%= schema.singular %>
         live "/", MyLiveThatRequiresAuth, :index
       end

@@ -17,10 +17,10 @@ defmodule Phoenix.Integration.CodeGeneration.AppWithScopesLiveTest do
           String.replace(
             file,
             """
-            live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+            live "/users/settings/confirm-email", UserLive.Settings, :confirm_email
             """,
             """
-            live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+            live "/users/settings/confirm-email", UserLive.Settings, :confirm_email
 
                   live "/posts", PostLive.Index, :index
                   live "/posts/new", PostLive.Form, :new
