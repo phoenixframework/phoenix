@@ -167,6 +167,20 @@ defmodule Phoenix.DigesterTest do
       end
     end
 
+    test "writes the keys of each digest in sorted order" do
+      input_path = "test/fixtures/digest/priv/static/"
+      assert :ok = Phoenix.Digester.compile(input_path, @output_path, true)
+      manifest = File.read!(Path.join(@output_path, "cache_manifest.json"))
+
+      keys =
+        ~r/"(digest|logical_path|mtime|sha512|size)":/
+        |> Regex.scan(manifest, capture: :all_but_first)
+        |> List.flatten()
+
+      assert keys |> Enum.chunk_every(5) |> Enum.uniq() ==
+               [~w(digest logical_path mtime sha512 size)]
+    end
+
     test "excludes files that no longer exist from cache manifest" do
       input_path = "tmp/digest/static"
       File.rm_rf!(input_path)

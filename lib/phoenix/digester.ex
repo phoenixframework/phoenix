@@ -141,13 +141,15 @@ defmodule Phoenix.Digester do
     )
   end
 
+  # The keys are strings because the order of atom keys in a map, and so in
+  # the manifest, can change between runs of the VM since Erlang/OTP 26.
   defp build_digest(file) do
     %{
-      logical_path: manifest_join(file.relative_path, file.filename),
-      mtime: mtime(),
-      size: file.size,
-      digest: file.digest,
-      sha512: Base.encode64(:crypto.hash(:sha512, file.digested_content))
+      "logical_path" => manifest_join(file.relative_path, file.filename),
+      "mtime" => mtime(),
+      "size" => file.size,
+      "digest" => file.digest,
+      "sha512" => Base.encode64(:crypto.hash(:sha512, file.digested_content))
     }
   end
 
