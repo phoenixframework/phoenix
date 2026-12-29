@@ -22,6 +22,10 @@ defmodule Phoenix.Transports.WebSocket do
   import Plug.Conn
 
   alias Phoenix.Socket.{V1, V2, Transport}
+  alias Phoenix.Transports.{Session, WebSocket.Pipe}
+
+  # the params of resumable clients, which we don't pass to the socket
+  @resume_params ["phx:resumable", "phx:resume"]
 
   def default_config() do
     [
@@ -30,7 +34,10 @@ defmodule Phoenix.Transports.WebSocket do
       error_handler: {__MODULE__, :handle_error, []},
       timeout: 60_000,
       transport_log: false,
-      compress: false
+      compress: false,
+      resumable: false,
+      window_ms: 10_000,
+      crypto: [max_age: 1_209_600]
     ]
   end
 
@@ -59,40 +66,99 @@ defmodule Phoenix.Transports.WebSocket do
         conn
 
       %{params: params} = conn ->
-        keys = Keyword.get(opts, :connect_info, [])
-
-        connect_info =
-          Transport.connect_info(conn, endpoint, keys, Keyword.take(opts, @connect_info_opts))
-
-        config = %{
-          endpoint: endpoint,
-          transport: :websocket,
-          options: opts,
-          params: params,
-          connect_info: connect_info
-        }
-
-        case handler.connect(config) do
-          {:ok, arg} ->
-            try do
-              conn
-              |> WebSockAdapter.upgrade(handler, arg, opts)
-              |> halt()
-            rescue
-              e in WebSockAdapter.UpgradeError -> send_resp(conn, 400, e.message)
-            end
-
-          :error ->
-            send_resp(conn, 403, "")
-
-          {:error, reason} ->
-            {m, f, args} = opts[:error_handler]
-            apply(m, f, [conn, reason | args])
+        case resumable(params, opts) do
+          :resume -> upgrade(conn, Pipe, {:resume, endpoint, opts}, opts)
+          resumable -> connect(conn, endpoint, handler, opts, resumable == :new)
         end
     end
   end
 
   def call(conn, _), do: send_resp(conn, 400, "")
+
+  defp connect(conn, endpoint, handler, opts, resumable_client?) do
+    keys = Keyword.get(opts, :connect_info, [])
+
+    connect_info =
+      Transport.connect_info(conn, endpoint, keys, Keyword.take(opts, @connect_info_opts))
+
+    config = %{
+      endpoint: endpoint,
+      transport: :websocket,
+      options: opts,
+      params: Map.drop(conn.params, @resume_params),
+      connect_info: connect_info
+    }
+
+    case handler.connect(config) do
+      {:ok, arg} ->
+        if resumable_client? and resumable?(opts[:resumable], config) do
+          start_session(conn, endpoint, handler, arg, opts)
+        else
+          upgrade(conn, handler, arg, opts)
+        end
+
+      :error ->
+        send_resp(conn, 403, "")
+
+      {:error, reason} ->
+        {m, f, args} = opts[:error_handler]
+        apply(m, f, [conn, reason | args])
+    end
+  end
+
+  # Resumable clients ask for a session that outlives the WebSocket. Only clients
+  # with the V2 serializer can resume, as the session talks to them with V2 messages.
+  defp resumable(%{"phx:resumable" => _} = params, opts) do
+    # a function given as :resumable decides for each new connection, see resumable?/2
+    with resumable when resumable != false <- Keyword.get(opts, :resumable, false),
+         "2." <> _ <- params["vsn"] do
+      if params["phx:resume"], do: :resume, else: :new
+    else
+      _ -> nil
+    end
+  end
+
+  defp resumable(_params, _opts), do: nil
+
+  # Whether a new connection gets a session. Clients that resume don't get here, as
+  # they have the token of a session we started.
+  defp resumable?(true, _config), do: true
+
+  defp resumable?({module, function, args}, config) do
+    case apply(module, function, [config | args]) do
+      resumable when is_boolean(resumable) ->
+        resumable
+
+      invalid ->
+        raise ArgumentError,
+              "#{inspect(module)}.#{function}/#{length(args) + 1}, given as :resumable, " <>
+                "must return a boolean, got: #{inspect(invalid)}"
+    end
+  end
+
+  defp resumable?(invalid, _config) do
+    raise ArgumentError, ":resumable expects a boolean or MFA tuple, got: #{inspect(invalid)}"
+  end
+
+  defp start_session(conn, endpoint, handler, arg, opts) do
+    case Session.start(endpoint, handler, arg, :websocket, opts) do
+      {:ok, session, priv_topic} ->
+        data = {:v1, endpoint.config(:endpoint_id), session, priv_topic}
+        token = Session.sign_token(endpoint, data, opts)
+        upgrade(conn, Pipe, {:new, session, priv_topic, token, opts}, opts)
+
+      {:error, _} ->
+        send_resp(conn, 500, "")
+    end
+  end
+
+  defp upgrade(conn, handler, arg, opts) do
+    conn
+    |> WebSockAdapter.upgrade(handler, arg, opts)
+    |> halt()
+  rescue
+    e in WebSockAdapter.UpgradeError -> send_resp(conn, 400, e.message)
+  end
 
   def handle_error(conn, _reason), do: send_resp(conn, 403, "")
 
