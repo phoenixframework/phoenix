@@ -40,6 +40,7 @@ var Phoenix = (() => {
     Channel: () => Channel,
     LongPoll: () => LongPoll,
     Presence: () => Presence,
+    ResumableWebSocket: () => ResumableWebSocket,
     Serializer: () => serializer_default,
     Socket: () => Socket
   });
@@ -66,6 +67,7 @@ var Phoenix = (() => {
   var DEFAULT_TIMEOUT = 1e4;
   var DEFAULT_RESUME_AFTER_MS = (tries) => [100, 500, 1e3, 2e3][tries - 1] || 5e3;
   var WS_CLOSE_NORMAL = 1e3;
+  var CLOSE_SESSION_GONE = 3410;
   var CHANNEL_STATES = {
     closed: "closed",
     errored: "errored",
@@ -752,7 +754,7 @@ var Phoenix = (() => {
         if (resp) {
           var { status, token, messages, last } = resp;
           if (status === 410 && this.token !== null) {
-            this.closeAndRetry(410, 3410, "session_gone", false);
+            this.closeAndRetry(410, CLOSE_SESSION_GONE, "session_gone", false);
             return;
           }
           this.token = token;
@@ -1161,6 +1163,361 @@ var Phoenix = (() => {
     }
   };
 
+  // js/phoenix/resumable_websocket.js
+  var ACK_INTERVAL_MS = 1e3;
+  var RESUME_TIMEOUT_MS = 1e4;
+  var CONTROL_PREFIX = '[null,null,"phoenix","phx_';
+  var control = (event, payload) => JSON.stringify([null, null, "phoenix", event, payload]);
+  var HEARTBEAT_PATTERN = /^\[null,"[^"]*","phoenix","heartbeat",/;
+  var HEARTBEAT_REPLY_PATTERN = /^\[null,"[^"]*","phoenix","phx_reply",/;
+  var isHeartbeat = (data, pattern) => typeof data === "string" && pattern.test(data);
+  var ResumableWebSocket = class {
+    constructor(endPoint, protocols) {
+      this.connectionInfo = () => ({ endPoint, protocols });
+      this.binaryTypeValue = "arraybuffer";
+      this.resumeTimeout = RESUME_TIMEOUT_MS;
+      this.readyState = SOCKET_STATES.connecting;
+      this.token = null;
+      this.unsupported = false;
+      this.received = 0;
+      this.unconfirmed = [];
+      this.confirmed = 0;
+      this.ws = null;
+      this.ready = false;
+      this.resuming = false;
+      this.replayUntil = null;
+      this.recoveryTimer = null;
+      this.retries = 0;
+      this.resumeAfterMs = DEFAULT_RESUME_AFTER_MS;
+      this.retryTimer = null;
+      this.resumeTimer = null;
+      this.ackTimer = null;
+      this.interrupted = false;
+      this.onopen = function() {
+      };
+      this.onerror = function() {
+      };
+      this.onmessage = function() {
+      };
+      this.onclose = function() {
+      };
+      this.onsuspend = function() {
+      };
+      this.onresume = function() {
+      };
+      this.connect(false);
+    }
+    get binaryType() {
+      return this.binaryTypeValue;
+    }
+    set binaryType(binaryType) {
+      this.binaryTypeValue = binaryType;
+      if (this.ws) {
+        this.ws.binaryType = binaryType;
+      }
+    }
+    get bufferedAmount() {
+      return this.ws ? this.ws.bufferedAmount : 0;
+    }
+    send(data) {
+      if (this.readyState !== SOCKET_STATES.open) {
+        return;
+      }
+      if (!this.unsupported && !isHeartbeat(data, HEARTBEAT_PATTERN)) {
+        this.unconfirmed.push(data);
+      }
+      if (this.ready) {
+        this.ws.send(data);
+      }
+    }
+    close(code, reason) {
+      if (this.readyState === SOCKET_STATES.closed) {
+        return;
+      }
+      if (this.ready && this.token) {
+        this.ws.send(control("phx_close", {}));
+      }
+      this.stop(code, reason);
+      this.onclose({ code: code || 1005, reason: reason || "", wasClean: true });
+    }
+    /**
+     * @private
+     *
+     * Resumes the session over a new WebSocket when the heartbeat timed out, as the
+     * current one is presumed dead. Returns whether we resume the session.
+     */
+    resumeAfterHeartbeatTimeout() {
+      if (this.readyState !== SOCKET_STATES.open || !this.token) {
+        return false;
+      }
+      if (this.ws && !this.resuming) {
+        this.dropWebSocket();
+        this.retry();
+      }
+      return true;
+    }
+    /**
+     * @private
+     */
+    connect(resume) {
+      const params = resume ? { "phx:resumable": 1, "phx:resume": 1 } : { "phx:resumable": 1 };
+      const { endPoint, protocols } = this.connectionInfo();
+      const ws = new global.WebSocket(Ajax.appendParams(endPoint, params), protocols);
+      ws.binaryType = this.binaryTypeValue;
+      this.ws = ws;
+      this.ready = false;
+      this.resuming = resume;
+      if (resume) {
+        this.resumeTimer = setTimeout(() => {
+          this.dropWebSocket();
+          this.retry();
+        }, this.resumeTimeout);
+      }
+      ws.onopen = () => {
+        if (this.ws !== ws) {
+          return;
+        }
+        if (resume) {
+          ws.send(control("phx_resume", { token: this.token, ack: this.received }));
+        } else {
+          this.ready = true;
+          this.readyState = SOCKET_STATES.open;
+          this.onopen();
+        }
+      };
+      ws.onerror = (error) => {
+        if (this.ws === ws && !this.token) {
+          this.onerror(error);
+        }
+      };
+      ws.onmessage = (event) => {
+        if (this.ws === ws) {
+          this.handleMessage(event);
+        }
+      };
+      ws.onclose = (event) => {
+        if (this.ws === ws) {
+          this.handleClose(event);
+        }
+      };
+    }
+    /**
+     * @private
+     */
+    handleMessage(event) {
+      const { data } = event;
+      if (typeof data === "string" && data.startsWith(CONTROL_PREFIX)) {
+        const [, , , name, payload] = JSON.parse(data);
+        this.handleControl(name, payload);
+        return;
+      }
+      if (this.resuming) {
+        this.end();
+        return;
+      }
+      if (this.token === null && !this.unsupported) {
+        this.unsupported = true;
+        this.unconfirmed = [];
+      }
+      if (!this.unsupported && isHeartbeat(data, HEARTBEAT_REPLY_PATTERN)) {
+        this.onmessage(event);
+        return;
+      }
+      this.received++;
+      this.scheduleAck();
+      this.onmessage(event);
+      this.scheduleRecovery();
+    }
+    /**
+     * @private
+     */
+    handleControl(name, payload) {
+      switch (name) {
+        case "phx_session":
+          this.token = payload.token;
+          break;
+        case "phx_resumed":
+          this.resumed(payload.seq, payload.last);
+          break;
+        case "phx_ack":
+          this.confirm(payload.seq);
+          break;
+        case "phx_gone":
+          this.end(payload.code);
+          break;
+        default:
+          if (this.resuming) {
+            this.end();
+          }
+      }
+    }
+    /**
+     * @private
+     */
+    resumed(seq, last) {
+      if (!this.resuming) {
+        return;
+      }
+      if (!Number.isSafeInteger(seq) || seq < this.confirmed || seq > this.confirmed + this.unconfirmed.length || !Number.isSafeInteger(last) || last < this.received) {
+        this.end();
+        return;
+      }
+      clearTimeout(this.resumeTimer);
+      this.confirm(seq);
+      this.resuming = false;
+      this.ready = true;
+      this.replayUntil = last;
+      this.unconfirmed.forEach((data) => this.ws.send(data));
+      this.retries = 0;
+      this.scheduleRecovery();
+    }
+    /**
+     * Called in resume and after each message is received.
+     * This is equivalent to awaitingMessages in Longpoll, to delay
+     * onresume until all expected incoming messages are handled.
+     * 
+     * @private
+     */
+    scheduleRecovery() {
+      if (this.replayUntil === null || this.received < this.replayUntil || !this.ready || this.recoveryTimer !== null) {
+        return;
+      }
+      const ws = this.ws;
+      this.recoveryTimer = setTimeout(() => {
+        this.recoveryTimer = null;
+        if (this.ws !== ws || !this.ready) {
+          return;
+        }
+        this.replayUntil = null;
+        this.recovered();
+      }, 0);
+    }
+    /**
+     * @private
+     */
+    interrupt() {
+      if (!this.interrupted) {
+        this.interrupted = true;
+        this.onsuspend();
+      }
+    }
+    /**
+     * @private
+     */
+    recovered() {
+      if (this.interrupted) {
+        this.interrupted = false;
+        this.onresume();
+      }
+    }
+    /**
+     * @private
+     */
+    confirm(seq) {
+      if (seq > this.confirmed) {
+        this.unconfirmed.splice(0, seq - this.confirmed);
+        this.confirmed = seq;
+      }
+    }
+    /**
+     * @private
+     */
+    scheduleAck() {
+      if (this.ackTimer || !this.token) {
+        return;
+      }
+      this.ackTimer = setTimeout(() => {
+        this.ackTimer = null;
+        if (this.ready) {
+          this.ws.send(control("phx_ack", { ack: this.received }));
+        }
+      }, ACK_INTERVAL_MS);
+    }
+    /**
+     * @private
+     */
+    handleClose(event) {
+      this.dropWebSocket();
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+      if (this.readyState === SOCKET_STATES.open && this.token) {
+        this.retry();
+      } else {
+        this.stop();
+        this.onclose(event);
+      }
+    }
+    /**
+     * @private
+     *
+     * Resumes the session over a new WebSocket with backoff.
+     */
+    retry() {
+      this.resuming = false;
+      this.retries++;
+      const delay = this.resumeAfterMs(this.retries);
+      if (this.retries > 1) {
+        this.interrupt();
+      }
+      if (this.readyState !== SOCKET_STATES.open) {
+        return;
+      }
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        this.connect(true);
+      }, delay);
+    }
+    /**
+     * @private
+     *
+     * Closes the transport when the session is gone, so the socket connects again.
+     */
+    end(code) {
+      this.stop();
+      if (code) {
+        this.onclose({ code, reason: "", wasClean: true });
+      } else {
+        this.onclose({ code: CLOSE_SESSION_GONE, reason: "session_gone", wasClean: false });
+      }
+    }
+    /**
+     * @private
+     */
+    dropWebSocket(code, reason) {
+      const ws = this.ws;
+      this.ws = null;
+      this.ready = false;
+      clearTimeout(this.resumeTimer);
+      clearTimeout(this.recoveryTimer);
+      this.recoveryTimer = null;
+      this.replayUntil = null;
+      if (!ws) {
+        return;
+      }
+      ws.onopen = ws.onerror = ws.onmessage = ws.onclose = function() {
+      };
+      if (ws.readyState === SOCKET_STATES.connecting || ws.readyState === SOCKET_STATES.open) {
+        if (code) {
+          ws.close(code, reason || "");
+        } else {
+          ws.close();
+        }
+      }
+    }
+    /**
+     * @private
+     */
+    stop(code, reason) {
+      this.readyState = SOCKET_STATES.closed;
+      clearTimeout(this.retryTimer);
+      clearTimeout(this.ackTimer);
+      this.retryTimer = null;
+      this.ackTimer = null;
+      this.interrupted = false;
+      this.dropWebSocket(code, reason);
+    }
+  };
+
   // js/phoenix/serializer.js
   var serializer_default = {
     HEADER_LENGTH: 1,
@@ -1373,7 +1730,7 @@ var Phoenix = (() => {
       this.fallbackErrorRef = null;
       this.fallbackHealthCheck = null;
       this.timeout = opts.timeout || DEFAULT_TIMEOUT;
-      this.transport = opts.transport || global.WebSocket || LongPoll;
+      this.transport = opts.transport || (global.WebSocket && opts.resumable ? ResumableWebSocket : global.WebSocket) || LongPoll;
       this.primaryPassedHealthCheck = false;
       this.longPollFallbackMs = opts.longPollFallbackMs;
       this.fallbackTimer = null;
@@ -1555,6 +1912,18 @@ var Phoenix = (() => {
       return `${this.protocol()}://${location.host}${uri}`;
     }
     /**
+     * @private
+     *
+     * The URL and subprotocols for a new connection, with the current params and auth token.
+     */
+    connectionInfo() {
+      let protocols = void 0;
+      if (this.authToken) {
+        protocols = ["phoenix", `${AUTH_TOKEN_PREFIX}${btoa(this.authToken()).replace(/=/g, "")}`];
+      }
+      return { endPoint: this.endPointURL(), protocols };
+    }
+    /**
      * Disconnects the socket
      *
      * See https://developer.mozilla.org/en-US/docs/Web/API/CloseEvent#Status_codes for valid status codes.
@@ -1645,7 +2014,7 @@ var Phoenix = (() => {
     /**
      * Registers a callback when the transport is interrupted but keeps its session
      * and retries. Channels remain joined and pushes are buffered by the transport.
-     * Currently supported by LongPoll. A lost session instead emits error/close.
+     * Supported by LongPoll and ResumableWebSocket. A lost session instead emits error/close.
      * @param {Function} callback
      */
     onSuspend(callback) {
@@ -1698,6 +2067,8 @@ var Phoenix = (() => {
       switch (transport) {
         case LongPoll:
           return "LongPoll";
+        case ResumableWebSocket:
+          return "ResumableWebSocket";
         default:
           return transport.name;
       }
@@ -1710,14 +2081,12 @@ var Phoenix = (() => {
       this.connectClock++;
       this.closeWasClean = false;
       clearTimeout(this.reconnectTimer.timer);
-      let protocols = void 0;
-      if (this.authToken) {
-        protocols = ["phoenix", `${AUTH_TOKEN_PREFIX}${btoa(this.authToken()).replace(/=/g, "")}`];
-      }
-      const transport = new this.transport(this.endPointURL(), protocols);
+      const { endPoint, protocols } = this.connectionInfo();
+      const transport = new this.transport(endPoint, protocols);
       transport.binaryType = this.binaryType;
       transport.timeout = this.longpollerTimeout;
       transport.resumeAfterMs = this.resumeAfterMs;
+      transport.connectionInfo = () => this.connectionInfo();
       this.connection = new Connection(this, transport);
       if (previous && previous.isOpen()) {
         this.triggerChanError("connection_closed", previous);
@@ -1826,6 +2195,14 @@ var Phoenix = (() => {
       if (this.pendingHeartbeatRef) {
         const connection = this.connection;
         this.pendingHeartbeatRef = null;
+        const transport = connection && connection.transport;
+        if (transport && transport.resumeAfterHeartbeatTimeout && transport.resumeAfterHeartbeatTimeout()) {
+          if (this.hasLogger()) {
+            this.log("transport", "heartbeat timeout. Resuming the session");
+          }
+          this.resetHeartbeat();
+          return;
+        }
         if (this.hasLogger()) {
           this.log("transport", "heartbeat timeout. Attempting to re-establish connection");
         }
