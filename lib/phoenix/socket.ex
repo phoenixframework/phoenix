@@ -64,7 +64,9 @@ defmodule Phoenix.Socket do
     * `:ref` - The latest ref sent by the client
     * `:pubsub_server` - The registered name of the socket's pubsub server
     * `:topic` - The string topic, for example `"room:123"`
-    * `:transport` - An identifier for the transport, used for logging
+    * `:transport` - An identifier for the transport the socket connected with, used
+      for logging. It does not change when the client resumes the socket over another
+      transport
     * `:transport_pid` - The pid of the socket's transport process
     * `:serializer` - The serializer for socket messages
 
