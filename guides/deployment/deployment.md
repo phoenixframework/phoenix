@@ -22,4 +22,6 @@ There are also many providers with official documentation for deploying Phoenix 
 
   * [Miren](https://miren.dev) - use Miren's [native integration](https://miren.md/guides/elixir). Clustering is automatically managed, just set the number of instances.
 
+  * [Potions](https://potions.io) - deploy with [Mix releases](https://potions.io/docs/deploy-phoenix) to DigitalOcean, Hetzner Cloud, or your own server.
+
 We also provide relevant documentation for [clustering](clustering.md).
