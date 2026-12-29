@@ -700,6 +700,9 @@ var Phoenix = (() => {
       this.resumeAfterMs = DEFAULT_RESUME_AFTER_MS;
       this.retryTimers = /* @__PURE__ */ new Set();
       this.interrupted = false;
+      this.resuming = false;
+      this.resumeBuffer = [];
+      this.resumePending = false;
       this.onopen = function() {
       };
       this.onerror = function() {
@@ -715,6 +718,22 @@ var Phoenix = (() => {
       this.pollEndpoint = this.normalizeEndpoint(endPoint);
       this.readyState = SOCKET_STATES.connecting;
       setTimeout(() => this.poll(), 0);
+    }
+    /**
+     * @private
+     *
+     * Continues a session that another transport started, such as a ResumableWebSocket,
+     * before the first poll. We send the token and the number of the last message we received,
+     * and send the messages the server did not confirm again.
+     * The server drops any messages it already received.
+     */
+    resumeSession({ token, received, confirmed, unconfirmed }) {
+      this.token = token;
+      this.resuming = true;
+      this.resumePending = true;
+      this.ack = received;
+      this.seq = confirmed;
+      this.resumeBuffer = unconfirmed.slice();
     }
     normalizeEndpoint(endPoint) {
       return endPoint.replace("ws://", "http://").replace("wss://", "https://").replace(new RegExp("(.*)/" + TRANSPORTS.websocket), "$1/" + TRANSPORTS.longpoll);
@@ -747,7 +766,7 @@ var Phoenix = (() => {
         headers["X-Phoenix-AuthToken"] = this.authToken;
       }
       const params = this.token === null ? {} : { "phx:ack": this.ack };
-      if (this.retries.GET > 0) {
+      if (this.resuming || this.retries.GET > 0) {
         params["phx:resume"] = 1;
       }
       this.ajax("GET", headers, null, params, () => this.retryOr("GET", () => this.poll(), () => this.ontimeout()), (resp) => {
@@ -767,6 +786,17 @@ var Phoenix = (() => {
         }
         if (status === 200) {
           this.awaitingMessages = true;
+        }
+        if (this.resuming && (status === 200 || status === 204)) {
+          this.readyState = SOCKET_STATES.open;
+          this.onopen({});
+          if (!this.isActive()) {
+            return;
+          }
+          this.resuming = false;
+          const buffered = this.resumeBuffer;
+          this.resumeBuffer = [];
+          buffered.forEach((body) => this.send(body));
         }
         switch (status) {
           case 200:
@@ -821,6 +851,10 @@ var Phoenix = (() => {
     // setTimeout 0, which optimizes back-to-back procedural
     // pushes against an empty buffer
     send(body) {
+      if (this.resuming) {
+        this.resumeBuffer.push(body);
+        return;
+      }
       if (typeof body !== "string") {
         body = arrayBufferToBase64(body);
       }
@@ -910,8 +944,9 @@ var Phoenix = (() => {
      */
     succeeded(method) {
       this.retries[method] = 0;
-      if (this.interrupted && !this.awaitingMessages && this.retries.GET === 0 && this.retries.POST === 0) {
+      if ((this.interrupted || this.resumePending) && !this.resuming && !this.awaitingMessages && this.retries.GET === 0 && this.retries.POST === 0) {
         this.interrupted = false;
+        this.resumePending = false;
         this.onresume();
       }
     }
@@ -939,6 +974,9 @@ var Phoenix = (() => {
       }
       this.retryTimers.clear();
       this.interrupted = false;
+      this.resumePending = false;
+      this.resuming = false;
+      this.resumeBuffer = [];
       this.batchBuffer = [];
       this.awaitingBatchAck = false;
       clearTimeout(this.currentBatchTimer);
@@ -1193,6 +1231,9 @@ var Phoenix = (() => {
       this.resumeTimer = null;
       this.ackTimer = null;
       this.interrupted = false;
+      this.longPollFallbackMs = null;
+      this.fallbackTimer = null;
+      this.longpoll = null;
       this.onopen = function() {
       };
       this.onerror = function() {
@@ -1223,6 +1264,10 @@ var Phoenix = (() => {
       if (this.readyState !== SOCKET_STATES.open) {
         return;
       }
+      if (this.longpoll) {
+        this.longpoll.send(data);
+        return;
+      }
       if (!this.unsupported && !isHeartbeat(data, HEARTBEAT_PATTERN)) {
         this.unconfirmed.push(data);
       }
@@ -1237,6 +1282,13 @@ var Phoenix = (() => {
       if (this.ready && this.token) {
         this.ws.send(control("phx_close", {}));
       }
+      if (this.longpoll) {
+        const longpoll = this.longpoll;
+        this.longpoll = null;
+        longpoll.onclose = function() {
+        };
+        longpoll.close(code, reason);
+      }
       this.stop(code, reason);
       this.onclose({ code: code || 1005, reason: reason || "", wasClean: true });
     }
@@ -1249,6 +1301,9 @@ var Phoenix = (() => {
     resumeAfterHeartbeatTimeout() {
       if (this.readyState !== SOCKET_STATES.open || !this.token) {
         return false;
+      }
+      if (this.longpoll) {
+        return true;
       }
       if (this.ws && !this.resuming) {
         this.dropWebSocket();
@@ -1369,6 +1424,8 @@ var Phoenix = (() => {
       this.replayUntil = last;
       this.unconfirmed.forEach((data) => this.ws.send(data));
       this.retries = 0;
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
       this.scheduleRecovery();
     }
     /**
@@ -1405,6 +1462,8 @@ var Phoenix = (() => {
      * @private
      */
     recovered() {
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
       if (this.interrupted) {
         this.interrupted = false;
         this.onresume();
@@ -1462,10 +1521,72 @@ var Phoenix = (() => {
       if (this.readyState !== SOCKET_STATES.open) {
         return;
       }
+      if (this.longPollFallbackMs && !this.fallbackTimer) {
+        this.fallbackTimer = setTimeout(() => this.fallBack(), this.longPollFallbackMs);
+      }
       this.retryTimer = setTimeout(() => {
         this.retryTimer = null;
         this.connect(true);
       }, delay);
+    }
+    /**
+     * @private
+     *
+     * Continues the session with long polling, as resuming it over a WebSocket did not
+     * succeed in time. The LongPoll sends the messages the server did not confirm.
+     */
+    fallBack() {
+      this.fallbackTimer = null;
+      if (this.readyState !== SOCKET_STATES.open) {
+        return;
+      }
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+      this.dropWebSocket();
+      this.resuming = false;
+      const { endPoint, protocols } = this.connectionInfo();
+      const longpoll = new LongPoll(endPoint, protocols);
+      longpoll.timeout = this.timeout;
+      longpoll.resumeAfterMs = this.resumeAfterMs;
+      longpoll.resumeSession({
+        token: this.token,
+        received: this.received,
+        confirmed: this.confirmed,
+        unconfirmed: this.unconfirmed
+      });
+      this.unconfirmed = [];
+      this.longpoll = longpoll;
+      const current = () => this.longpoll === longpoll;
+      longpoll.onmessage = (event) => {
+        if (current()) {
+          this.onmessage(event);
+        }
+      };
+      longpoll.onerror = (error) => {
+        if (!current()) {
+          return;
+        }
+        this.readyState = SOCKET_STATES.connecting;
+        this.onerror(error);
+      };
+      longpoll.onsuspend = () => {
+        if (current()) {
+          this.interrupt();
+        }
+      };
+      longpoll.onresume = () => {
+        if (current()) {
+          this.recovered();
+        }
+      };
+      longpoll.onclose = (event) => {
+        if (!current()) {
+          return;
+        }
+        this.longpoll = null;
+        this.stop();
+        this.onclose(event);
+      };
     }
     /**
      * @private
@@ -1511,8 +1632,10 @@ var Phoenix = (() => {
       this.readyState = SOCKET_STATES.closed;
       clearTimeout(this.retryTimer);
       clearTimeout(this.ackTimer);
+      clearTimeout(this.fallbackTimer);
       this.retryTimer = null;
       this.ackTimer = null;
+      this.fallbackTimer = null;
       this.interrupted = false;
       this.dropWebSocket(code, reason);
     }
@@ -2087,6 +2210,7 @@ var Phoenix = (() => {
       transport.timeout = this.longpollerTimeout;
       transport.resumeAfterMs = this.resumeAfterMs;
       transport.connectionInfo = () => this.connectionInfo();
+      transport.longPollFallbackMs = this.longPollFallbackMs;
       this.connection = new Connection(this, transport);
       if (previous && previous.isOpen()) {
         this.triggerChanError("connection_closed", previous);
