@@ -304,6 +304,61 @@ defmodule Phoenix.DigesterTest do
       assert digested_css =~ ~r"http://www.phoenixframework.org/absolute.png"
     end
 
+    test "keeps the query string and fragment of stylesheet asset references" do
+      input_path = Path.join("tmp", "phoenix_digest_query_fragment")
+
+      try do
+        File.rm_rf!(input_path)
+        File.mkdir_p!(Path.join(input_path, "css"))
+        File.mkdir_p!(Path.join(input_path, "fonts"))
+        File.mkdir_p!(Path.join(input_path, "images"))
+        File.write!(Path.join(input_path, "fonts/inter.woff2"), "font")
+        File.write!(Path.join(input_path, "fonts/icons.eot"), "eot")
+        File.write!(Path.join(input_path, "images/icons.svg"), "<svg></svg>")
+        File.write!(Path.join(input_path, "images/logo.png"), "png")
+
+        File.write!(Path.join(input_path, "css/app.css"), """
+        @font-face { src: url("../fonts/inter.woff2?v=4.0") format("woff2"); }
+        @font-face { src: url('../fonts/icons.eot?#iefix&v=4.7.0') format('embedded-opentype'); }
+        .icon { background-image: url(../images/icons.svg#home); }
+        .logo { background-image: url('/images/logo.png?v=1#top'); }
+        .gradient { fill: url(#gradient); }
+        """)
+
+        read_digested_css = fn ->
+          digested_css_filename =
+            assets_files(@output_path)
+            |> Enum.find(&(&1 =~ ~r"app-#{@hash_regex}.css"))
+
+          @output_path |> Path.join(digested_css_filename) |> File.read!()
+        end
+
+        assert :ok = Phoenix.Digester.compile(input_path, @output_path, true)
+        digested_css = read_digested_css.()
+
+        assert digested_css =~ ~r"url\(\"\.\./fonts/inter-#{@hash_regex}\.woff2\?vsn=d&v=4\.0\"\)"
+
+        assert digested_css =~
+                 ~r"url\('\.\./fonts/icons-#{@hash_regex}\.eot\?vsn=d#iefix&v=4\.7\.0'\)"
+
+        assert digested_css =~ ~r"url\(\.\./images/icons-#{@hash_regex}\.svg\?vsn=d#home\)"
+        assert digested_css =~ ~r"url\('/images/logo-#{@hash_regex}\.png\?vsn=d&v=1#top'\)"
+        assert digested_css =~ "url(#gradient)"
+
+        File.rm_rf!(@output_path)
+        assert :ok = Phoenix.Digester.compile(input_path, @output_path, false)
+        digested_css = read_digested_css.()
+
+        assert digested_css =~ ~r"url\(\"\.\./fonts/inter-#{@hash_regex}\.woff2\?v=4\.0\"\)"
+        assert digested_css =~ ~r"url\('\.\./fonts/icons-#{@hash_regex}\.eot\?#iefix&v=4\.7\.0'\)"
+        assert digested_css =~ ~r"url\(\.\./images/icons-#{@hash_regex}\.svg#home\)"
+        assert digested_css =~ ~r"url\('/images/logo-#{@hash_regex}\.png\?v=1#top'\)"
+        assert digested_css =~ "url(#gradient)"
+      after
+        File.rm_rf!(input_path)
+      end
+    end
+
     test "sha512 matches content of digested file" do
       input_path = "test/fixtures/digest/priv/static/"
       assert :ok = Phoenix.Digester.compile(input_path, @output_path, true)

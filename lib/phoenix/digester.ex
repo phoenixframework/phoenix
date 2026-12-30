@@ -286,14 +286,48 @@ defmodule Phoenix.Digester do
     end)
   end
 
-  defp digested_url("/" <> relative_path, _file, latest, with_vsn?) do
-    case Map.fetch(latest, relative_path) do
-      {:ok, digested_path} -> relative_digested_path(digested_path, with_vsn?)
-      :error -> "/" <> relative_path
+  # Asset references may carry a query string or a fragment, such as
+  # `../fonts/inter.woff2?v=4.0` or `icons.svg#home`. Only the path is
+  # looked up in the manifest; the query and the fragment are kept, with
+  # `vsn=d` first so Plug.Static still sees a versioned request.
+  defp digested_url(url, file, latest, with_vsn?) do
+    {path, query, fragment} = split_url(url)
+
+    case digested_path(path, file, latest) do
+      {:ok, digested_path} -> digested_path <> query_string(query, with_vsn?) <> fragment
+      :error -> url
     end
   end
 
-  defp digested_url(url, file, latest, with_vsn?) do
+  defp split_url(url) do
+    {path_and_query, fragment} =
+      case String.split(url, "#", parts: 2) do
+        [path_and_query, fragment] -> {path_and_query, "#" <> fragment}
+        [path_and_query] -> {path_and_query, ""}
+      end
+
+    case String.split(path_and_query, "?", parts: 2) do
+      [path, query] -> {path, query, fragment}
+      [path] -> {path, nil, fragment}
+    end
+  end
+
+  defp query_string(nil, true), do: "?vsn=d"
+  defp query_string(nil, false), do: ""
+  defp query_string("", true), do: "?vsn=d"
+  defp query_string(query, true), do: "?vsn=d&" <> query
+  defp query_string(query, false), do: "?" <> query
+
+  defp digested_path("", _file, _latest), do: :error
+
+  defp digested_path("/" <> relative_path, _file, latest) do
+    case Map.fetch(latest, relative_path) do
+      {:ok, digested_path} -> {:ok, "/" <> digested_path}
+      :error -> :error
+    end
+  end
+
+  defp digested_path(url, file, latest) do
     case URI.parse(url) do
       %URI{scheme: nil, host: nil} ->
         manifest_path =
@@ -304,34 +338,16 @@ defmodule Phoenix.Digester do
 
         case Map.fetch(latest, manifest_path) do
           {:ok, digested_path} ->
-            absolute_digested_url(url, digested_path, with_vsn?)
+            {:ok, url |> Path.dirname() |> Path.join(Path.basename(digested_path))}
 
           :error ->
-            url
+            :error
         end
 
       _ ->
-        url
+        :error
     end
   end
-
-  defp relative_digested_path(digested_path, true),
-    do: relative_digested_path(digested_path) <> "?vsn=d"
-
-  defp relative_digested_path(digested_path, false),
-    do: relative_digested_path(digested_path)
-
-  defp relative_digested_path(digested_path),
-    do: "/" <> digested_path
-
-  defp absolute_digested_url(url, digested_path, true),
-    do: absolute_digested_url(url, digested_path) <> "?vsn=d"
-
-  defp absolute_digested_url(url, digested_path, false),
-    do: absolute_digested_url(url, digested_path)
-
-  defp absolute_digested_url(url, digested_path),
-    do: url |> Path.dirname() |> Path.join(Path.basename(digested_path))
 
   @doc """
   Deletes compiled/compressed asset files that are no longer in use based on
