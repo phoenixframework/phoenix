@@ -35,20 +35,31 @@ defmodule Phoenix.Endpoint.RenderErrors do
       defoverridable call: 2
 
       def call(conn, opts) do
-        try do
-          super(conn, opts)
-        rescue
-          e in Plug.Conn.WrapperError ->
-            %{conn: conn, kind: kind, reason: reason, stack: stack} = e
-            unquote(__MODULE__).__catch__(conn, kind, reason, stack, @phoenix_render_errors)
-        catch
-          kind, reason ->
-            stack = __STACKTRACE__
-            unquote(__MODULE__).__catch__(conn, kind, reason, stack, @phoenix_render_errors)
-        end
+        unquote(__MODULE__).__call__(conn, @phoenix_render_errors, fn -> super(conn, opts) end)
       end
     end
   end
+
+  @doc false
+  def __call__(conn, opts_or_endpoint, fun) do
+    try do
+      fun.()
+    rescue
+      e in Plug.Conn.WrapperError ->
+        %{conn: conn, kind: kind, reason: reason, stack: stack} = e
+        __catch__(conn, kind, reason, stack, resolve_opts(opts_or_endpoint))
+    catch
+      kind, reason ->
+        stack = __STACKTRACE__
+        __catch__(conn, kind, reason, stack, resolve_opts(opts_or_endpoint))
+    end
+  end
+
+  defp resolve_opts(endpoint) when is_atom(endpoint) and not is_nil(endpoint) do
+    endpoint.config(:render_errors)
+  end
+
+  defp resolve_opts(opts), do: opts
 
   @doc false
   def __catch__(%Plug.Conn{} = conn, kind, reason, stack, opts) do

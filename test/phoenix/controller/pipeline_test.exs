@@ -237,4 +237,150 @@ defmodule Phoenix.Controller.PipelineTest do
     |> fetch_query_params()
     |> put_private(:stack, [])
   end
+
+  defmodule BlockingStream do
+    def run(conn, parent) do
+      send(parent, {:entered, self()})
+
+      receive do
+        {:reply, body} -> Plug.Conn.send_resp(conn, 200, body)
+        {:return, val} -> val
+        :boom -> raise "stream boom"
+      end
+    end
+  end
+
+  describe "hot code reloading" do
+    test "action/2 with defp action_fallback does not pin the controller across reloads" do
+      mod = Phoenix.Controller.PipelineTest.HotReloadController
+
+      source = fn version ->
+        """
+        defmodule #{inspect(mod)} do
+          use Phoenix.Controller, formats: []
+
+          action_fallback :handle_fallback
+
+          def stream(conn, _params) do
+            Phoenix.Controller.PipelineTest.BlockingStream.run(conn, conn.assigns.parent)
+          end
+
+          defp handle_fallback(conn, :fallback) do
+            Plug.Conn.send_resp(conn, 200, "fallback v#{version}")
+          end
+        end
+        """
+      end
+
+      [bin1, bin2, bin3] = compile_versions(mod, source)
+
+      on_exit(fn -> purge_module(mod) end)
+      purge_module(mod)
+      {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin1)
+
+      parent = self()
+
+      pid =
+        spawn_link(fn ->
+          conn =
+            stack_conn()
+            |> assign(:parent, parent)
+            |> put_private(:phoenix_controller, mod)
+            |> put_private(:phoenix_action, :stream)
+            |> then(&apply(mod, :action, [&1, []]))
+
+          send(parent, {:finished, self(), conn})
+        end)
+
+      assert_receive {:entered, ^pid}
+
+      for bin <- [bin2, bin3] do
+        {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin)
+        refute :erlang.check_process_code(pid, mod)
+        assert :code.soft_purge(mod)
+        assert Process.alive?(pid)
+      end
+
+      send(pid, {:return, :fallback})
+      assert_receive {:finished, ^pid, conn}
+      assert conn.status == 200
+      assert conn.resp_body == "fallback v3"
+    end
+
+    test "overridden action/2 does not pin the controller across reloads" do
+      mod = Phoenix.Controller.PipelineTest.HotReloadCustomActionController
+
+      source = fn version ->
+        """
+        defmodule #{inspect(mod)} do
+          use Phoenix.Controller, formats: []
+
+          def action(conn, _) do
+            apply(__MODULE__, action_name(conn), [conn, conn.params, #{version}])
+          end
+
+          def stream(conn, _params, _version) do
+            Phoenix.Controller.PipelineTest.BlockingStream.run(conn, conn.assigns.parent)
+          end
+        end
+        """
+      end
+
+      [bin1, bin2, bin3] = compile_versions(mod, source)
+
+      on_exit(fn -> purge_module(mod) end)
+      purge_module(mod)
+      {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin1)
+
+      parent = self()
+
+      pid =
+        spawn(fn ->
+          conn =
+            stack_conn()
+            |> assign(:parent, parent)
+            |> put_private(:phoenix_controller, mod)
+            |> put_private(:phoenix_action, :stream)
+
+          try do
+            apply(mod, :action, [conn, []])
+          rescue
+            e in Plug.Conn.WrapperError ->
+              send(parent, {:wrapped_error, self(), e.reason})
+          end
+        end)
+
+      assert_receive {:entered, ^pid}
+
+      for bin <- [bin2, bin3] do
+        {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}.ex", bin)
+        refute :erlang.check_process_code(pid, mod)
+        assert :code.soft_purge(mod)
+        assert Process.alive?(pid)
+      end
+
+      send(pid, :boom)
+      assert_receive {:wrapped_error, ^pid, %RuntimeError{message: "stream boom"}}
+    end
+  end
+
+  defp compile_versions(mod, source_fn) do
+    ExUnit.CaptureIO.capture_io(:stderr, fn ->
+      for version <- 1..3 do
+        [{^mod, bin}] = Code.compile_string(source_fn.(version))
+        send(self(), {:compiled, version, bin})
+      end
+    end)
+
+    for version <- 1..3 do
+      assert_received {:compiled, ^version, bin}
+      bin
+    end
+  end
+
+  defp purge_module(mod) do
+    :code.purge(mod)
+    :code.delete(mod)
+    :code.purge(mod)
+  end
 end
