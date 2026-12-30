@@ -105,6 +105,11 @@ defmodule Phoenix.Transports.Session do
   # It needs the conn to answer a failed connect, and the :resumable option can decide
   # against a session after connecting.
   def init({:connected, endpoint, handler, handler_state, transport, options, priv_topic}) do
+    # detached sessions count against the limit until a client attaches
+    if transport == :detached do
+      {:ok, _} = Registry.register(Phoenix.Transports.Detached.Registry, self(), nil)
+    end
+
     {:ok, handler_state} = handler.init(handler_state)
     {:ok, init_state(endpoint, handler, handler_state, transport, options, priv_topic)}
   end
@@ -219,6 +224,10 @@ defmodule Phoenix.Transports.Session do
   # A client resumes the session after a failed request or connection,
   # and can continue with another transport.
   def handle_info({:resume, client_ref, ref, {transport, window_ms}, _priv_topic}, state) do
+    if state.transport == :detached do
+      :ok = Registry.unregister(Phoenix.Transports.Detached.Registry, self())
+    end
+
     send_client(state, client_ref, {:resumed, ref})
     # the client gave up on the WebSocket we have, for example to long poll instead
     state = %{detach(state) | transport: transport}
