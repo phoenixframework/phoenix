@@ -1015,8 +1015,7 @@ defmodule Phoenix.VerifiedRoutes do
     {path_rewrite, query_rewrite} = verify_segment(segments, route)
 
     path_rewrite =
-      if config.path_prefixes != [] and
-           static_path?(path_rewrite |> Enum.slice(0, 1) |> materialize_path(), config.statics) do
+      if config.path_prefixes != [] and static_path_rewrite?(path_rewrite, config.statics) do
         path_rewrite
       else
         compile_prefixes(config.path_prefixes, meta) ++ path_rewrite
@@ -1097,8 +1096,35 @@ defmodule Phoenix.VerifiedRoutes do
     Module.get_attribute(env.module, name) || raise "expected @#{name} module attribute to be set"
   end
 
+  # Only literal segments can establish that a path is static. An interpolation directly
+  # after a directory name could turn it into a sibling name such as /images-gallery.
+  defp static_path_rewrite?([literal], statics) when is_binary(literal) do
+    static_path?(literal, statics)
+  end
+
+  defp static_path_rewrite?([literal | _rest], statics) when is_binary(literal) do
+    if String.contains?(literal, ["?", "#"]) do
+      static_path?(literal, statics)
+    else
+      Enum.find(statics, fn static ->
+        String.starts_with?(literal, "/" <> static <> "/")
+      end)
+    end
+  end
+
+  defp static_path_rewrite?(_rewrite, _statics), do: nil
+
   defp static_path?(path, statics) do
-    Enum.find(statics, &String.starts_with?(path, "/" <> &1))
+    path = strip_query_and_fragment(path)
+
+    Enum.find(statics, fn static ->
+      prefix = "/" <> static
+      path == prefix or String.starts_with?(path, prefix <> "/")
+    end)
+  end
+
+  defp strip_query_and_fragment(path) do
+    path |> String.split(~r/[?#]/, parts: 2) |> hd()
   end
 
   defp build_own_forward_path(conn, router, path) do
