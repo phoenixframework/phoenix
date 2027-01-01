@@ -282,6 +282,14 @@ defmodule Phoenix.VerifiedRoutesTest do
     assert unverified_path(@endpoint, @router, "/posts") == "/posts"
     assert unverified_path(@endpoint, @router, "/posts", %{}) == "/posts"
     assert unverified_path(@endpoint, @router, "/posts", a: "b") == "/posts?a=b"
+
+    assert unverified_path(@endpoint, @router, "/posts?sort=asc", page: 1) ==
+             "/posts?sort=asc&page=1"
+
+    assert unverified_path(@endpoint, @router, "/posts#top", page: 1) == "/posts?page=1#top"
+
+    assert unverified_path(@endpoint, @router, "/posts?sort=asc#top", page: 1) ==
+             "/posts?sort=asc&page=1#top"
   end
 
   test "unverified_path validates the path" do

@@ -767,7 +767,20 @@ defmodule Phoenix.VerifiedRoutes do
   defp append_params(path, params) when params == %{} or params == [], do: path
 
   defp append_params(path, params) when is_map(params) or is_list(params) do
-    path <> "?" <> __encode_query__(params)
+    {path, fragment} =
+      case String.split(path, "#", parts: 2) do
+        [path, fragment] -> {path, "#" <> fragment}
+        [path] -> {path, ""}
+      end
+
+    separator =
+      cond do
+        String.ends_with?(path, ["?", "&"]) -> ""
+        String.contains?(path, "?") -> "&"
+        true -> "?"
+      end
+
+    path <> separator <> __encode_query__(params) <> fragment
   end
 
   @doc false
